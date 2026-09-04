@@ -1,22 +1,22 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('homepage', () => {
-  test('shows TokenVis title and features', async ({ page }) => {
+  test('shows tokenrouter hero and capabilities', async ({ page }) => {
     await page.goto('/');
-    await expect(page.locator('h1')).toHaveText('TokenVis');
-    await expect(page.getByText('Dual Protocol')).toBeVisible();
-    await expect(page.getByText('Multi-Provider')).toBeVisible();
+    await expect(page.locator('h1')).toContainText('One endpoint');
+    await expect(page.locator('h1')).toContainText('Every LLM provider');
+    await expect(page.getByText('Unified endpoint')).toBeVisible();
+    await expect(page.getByText('Full audit logs')).toBeVisible();
   });
 
-  test('shows version in footer', async ({ page }) => {
+  test('shows brand in footer', async ({ page }) => {
     await page.goto('/');
-    await page.getByText(/TokenVis v\d/).scrollIntoViewIfNeeded();
-    await expect(page.getByText(/TokenVis v\d/)).toBeVisible();
+    await expect(page.locator('footer').getByText('tokenrouter')).toBeVisible();
   });
 
   test('navigates to login page', async ({ page }) => {
     await page.goto('/');
-    await page.getByText('Go to Dashboard').click();
+    await page.getByRole('button', { name: 'Go to Console' }).click();
     await expect(page).toHaveURL(/\/console\/login/);
   });
 });
@@ -63,7 +63,7 @@ test.describe('dashboard', () => {
   });
 
   test('shows version in console footer', async ({ page }) => {
-    await expect(page.getByText(/TokenVis v\d/)).toBeVisible();
+    await expect(page.getByText(/tokenrouter v\d/)).toBeVisible();
   });
 
   test('navigate to providers page', async ({ page }) => {
