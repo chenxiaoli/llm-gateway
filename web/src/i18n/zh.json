@@ -1297,63 +1297,71 @@
   "pricing": {
     "hero": {
       "title": "价格",
-      "subtitle": "自托管永久免费，托管与企业版在路上。"
+      "subtitle": "所有版本均为 docker 自部署。从免费开始，付费只买支持。"
     },
     "community": {
       "name": "Community",
       "price": "¥0",
       "period": "永久",
-      "tagline": "自托管，功能完整。",
+      "tagline": "自托管，功能全量。",
       "cta": "在 GitHub 上查看",
       "license": "AGPLv3",
-      "deployment": "自托管",
-      "support": "GitHub issues"
+      "deployment": "docker 自部署",
+      "support": "GitHub Issues"
     },
-    "cloud": {
-      "name": "Cloud",
-      "price": "等待名单",
-      "period": "",
-      "tagline": "托管 SaaS — 即将上线。",
-      "cta": "加入等待名单",
-      "license": "专有",
-      "deployment": "由我方托管",
-      "support": "邮件"
+    "team": {
+      "name": "Team",
+      "price": "¥5,000",
+      "period": "年起",
+      "tagline": "年费技术支持，同样自托管。",
+      "cta": "邮件询价",
+      "license": "AGPLv3 + 支持合同",
+      "deployment": "docker 自部署",
+      "support": "邮件工单，工作日响应"
     },
     "enterprise": {
       "name": "Enterprise",
       "price": "定制",
       "period": "",
       "tagline": "商业授权 + SLA。",
-      "cta": "联系销售",
+      "cta": "邮件询价",
       "license": "商业",
-      "deployment": "自托管或本地部署",
-      "support": "专属客户经理"
+      "deployment": "docker 自部署或本地部署",
+      "support": "专属支持 + SLA"
+    },
+    "deploy": {
+      "title": "快速部署",
+      "gatewayRole": "API 服务，:8080",
+      "usageRole": "用量统计",
+      "auditRole": "审计落库",
+      "postgres": "Postgres：外部依赖",
+      "caption": "下载即部署 —— 网关、用量、审计三个角色跑在你自己的 docker 里，数据不出你的机器。"
     },
     "matrix": {
-      "title": "功能对比",
-      "groups": "功能组",
-      "groupRouting": "路由与降级",
-      "groupCost": "成本控制",
-      "groupObservability": "可观测性",
-      "groupMultitenancy": "多租户",
-      "groupCompatibility": "API 兼容性",
-      "sso": "SSO / SAML",
-      "customSla": "定制 SLA",
-      "auditRetention": "审计保留",
-      "audit30": "30 天",
-      "audit90": "90 天",
-      "auditCustom": "定制"
+      "title": "支持等级",
+      "groups": "支持项",
+      "allFeatures": "全部 v1.x 功能",
+      "selfHosted": "docker 自部署",
+      "githubSupport": "GitHub Issues 支持",
+      "emailSupport": "邮件工单支持",
+      "responseTime": "响应时效",
+      "responseBestEffort": "尽力而为",
+      "response24h": "工作日 24h",
+      "responseSla": "SLA 定制",
+      "upgrade": "版本升级协助",
+      "commercialLicense": "AGPLv3 豁免商业授权",
+      "customDev": "定制 SLA / 定制开发"
     },
     "faq": {
       "title": "常见问题",
-      "q1": "我可以基于 AGPLv3 自托管吗？",
-      "a1": "可以。Community 版本基于 AGPLv3，在你自己的基础设施上自托管完全免费。如果你对外分发修改版本，也需要保持 AGPLv3。",
-      "q2": "等待名单是什么意思？",
-      "a2": "托管 Cloud 已在路线图上。加入等待名单可获得早期访问权和上线反馈渠道，目前无需付费。",
-      "q3": "Enterprise 如何定价？",
-      "a3": "Enterprise 价格基于部署规模、支持等级与合规要求。联系销售后我们会在两个工作日内反馈报价。",
-      "q4": "付费版本有免费试用吗？",
-      "a4": "Cloud 尚未正式上线。Enterprise 合作包含按你的集成范围定价的付费试点。Community 版是长期免费的版本。"
+      "q1": "数据存在哪里？",
+      "a1": "全部在你自己的 docker 实例和数据库里。没有 SaaS、没有托管后台、没有任何数据流向我们。",
+      "q2": "Team 和 Community 功能有区别吗？",
+      "a2": "没有任何区别。三个版本功能完全一致，付费档购买的是支持服务（工单渠道、响应时效、升级协助），不是功能解锁。",
+      "q3": "Enterprise 商业授权解决什么？",
+      "a3": "两件事：AGPLv3 传染豁免（无需开源你的修改），以及带 SLA 的专属支持。部署仍然在你自己的基础设施上。",
+      "q4": "可以基于 AGPLv3 自托管吗？",
+      "a4": "可以。Community 版基于 AGPLv3，自己部署完全免费；对外分发修改版本需保持同协议。"
     }
   }
 }

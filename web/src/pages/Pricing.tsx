@@ -1,13 +1,19 @@
 import { Check, Minus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-const TIERS = ['community', 'cloud', 'enterprise'] as const;
+const TIERS = ['community', 'team', 'enterprise'] as const;
 type Tier = (typeof TIERS)[number];
 
 const TIER_CTA_HREF: Record<Tier, string> = {
   community: 'https://github.com/chenxiaoli/llm-gateway',
-  cloud: 'mailto:sales@tokenvis.example?subject=Cloud%20waitlist',
-  enterprise: 'mailto:sales@tokenvis.example?subject=Enterprise%20inquiry',
+  team: 'mailto:sales@tokenvis.local?subject=Team%20plan%20inquiry',
+  enterprise: 'mailto:sales@tokenvis.local?subject=Enterprise%20inquiry',
+};
+
+const TIER_CARD_STYLE: Record<Tier, string> = {
+  community: 'border-base-300/50 bg-base-100',
+  team: 'border-primary/30 bg-primary/5',
+  enterprise: 'border-primary/50 bg-primary/10',
 };
 
 const TIER_DETAILS = [
@@ -17,23 +23,35 @@ const TIER_DETAILS = [
 ] as const;
 
 const MATRIX_ROWS = [
-  { labelKey: 'pricing.matrix.groupRouting', cells: ['✓', '✓', '✓'] },
-  { labelKey: 'pricing.matrix.groupCost', cells: ['✓', '✓', '✓'] },
-  { labelKey: 'pricing.matrix.groupObservability', cells: ['✓', '✓', '✓'] },
-  { labelKey: 'pricing.matrix.groupMultitenancy', cells: ['✓', '✓', '✓'] },
-  { labelKey: 'pricing.matrix.groupCompatibility', cells: ['✓', '✓', '✓'] },
-  { labelKey: 'pricing.matrix.sso', cells: ['—', '—', '✓'] },
-  { labelKey: 'pricing.matrix.customSla', cells: ['—', '—', '✓'] },
+  { labelKey: 'pricing.matrix.allFeatures', cells: ['✓', '✓', '✓'] },
+  { labelKey: 'pricing.matrix.selfHosted', cells: ['✓', '✓', '✓'] },
+  { labelKey: 'pricing.matrix.githubSupport', cells: ['✓', '✓', '✓'] },
+  { labelKey: 'pricing.matrix.emailSupport', cells: ['—', '✓', '✓'] },
   {
-    labelKey: 'pricing.matrix.auditRetention',
-    cells: ['pricing.matrix.audit30', 'pricing.matrix.audit90', 'pricing.matrix.auditCustom'],
+    labelKey: 'pricing.matrix.responseTime',
+    cells: ['pricing.matrix.responseBestEffort', 'pricing.matrix.response24h', 'pricing.matrix.responseSla'],
   },
+  { labelKey: 'pricing.matrix.upgrade', cells: ['—', '✓', '✓'] },
+  { labelKey: 'pricing.matrix.commercialLicense', cells: ['—', '—', '✓'] },
+  { labelKey: 'pricing.matrix.customDev', cells: ['—', '—', '✓'] },
 ] as const;
 
 const FAQ_KEYS = ['1', '2', '3', '4'] as const;
 
 export default function Pricing() {
   const { t } = useTranslation();
+
+  const deployCode = [
+    '# docker-compose.yml — one image, three roles',
+    'services:',
+    `  gateway:        # ${t('pricing.deploy.gatewayRole')}`,
+    '    image: ghcr.io/chenxiaoli/llm-gateway:latest',
+    `  usage-worker:   # ${t('pricing.deploy.usageRole')}`,
+    '    image: ghcr.io/chenxiaoli/llm-gateway:latest',
+    `  audit-worker:   # ${t('pricing.deploy.auditRole')}`,
+    '    image: ghcr.io/chenxiaoli/llm-gateway:latest',
+    `  # ${t('pricing.deploy.postgres')}`,
+  ].join('\n');
 
   return (
     <>
@@ -60,11 +78,7 @@ export default function Pricing() {
                 <article
                   key={tier}
                   aria-labelledby={`tier-${tier}-name`}
-                  className={`rounded-2xl border p-8 ${
-                    tier === 'community'
-                      ? 'border-base-300/50 bg-base-100'
-                      : 'border-primary/30 bg-primary/5'
-                  }`}
+                  className={`rounded-2xl border p-8 ${TIER_CARD_STYLE[tier]}`}
                 >
                   <h2 id={`tier-${tier}-name`} className="text-2xl font-bold mb-2">
                     {t(`pricing.${tier}.name`)}
@@ -98,7 +112,24 @@ export default function Pricing() {
         </div>
       </section>
 
-      {/* Feature comparison matrix */}
+      {/* Docker quick deploy */}
+      <section className="py-12 px-6">
+        <div className="max-w-3xl mx-auto">
+          <h2 className="text-base font-semibold uppercase tracking-widest text-base-content/40 text-center mb-12">
+            {t('pricing.deploy.title')}
+          </h2>
+          <div className="rounded-2xl border border-base-300/50 bg-base-100 overflow-hidden">
+            <pre className="p-6 overflow-x-auto text-sm font-mono leading-relaxed text-base-content/80">
+              <code>{deployCode}</code>
+            </pre>
+          </div>
+          <p className="mt-4 text-sm text-base-content/55 text-center leading-relaxed">
+            {t('pricing.deploy.caption')}
+          </p>
+        </div>
+      </section>
+
+      {/* Support-level matrix */}
       <section className="py-12 px-6">
         <div className="max-w-6xl mx-auto">
           <h2 className="text-base font-semibold uppercase tracking-widest text-base-content/40 text-center mb-12">

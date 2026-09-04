@@ -1297,7 +1297,7 @@
   "pricing": {
     "hero": {
       "title": "Pricing",
-      "subtitle": "Self-host for free. Hosted and Enterprise are coming."
+      "subtitle": "All editions are self-hosted docker. Start free, pay only for support."
     },
     "community": {
       "name": "Community",
@@ -1306,54 +1306,62 @@
       "tagline": "Self-hosted, full functionality.",
       "cta": "View on GitHub",
       "license": "AGPLv3",
-      "deployment": "Self-host",
-      "support": "GitHub issues"
+      "deployment": "Self-hosted docker",
+      "support": "GitHub Issues"
     },
-    "cloud": {
-      "name": "Cloud",
-      "price": "Waitlist",
-      "period": "",
-      "tagline": "Hosted SaaS — coming soon.",
-      "cta": "Join waitlist",
-      "license": "Proprietary",
-      "deployment": "Hosted by us",
-      "support": "Email"
+    "team": {
+      "name": "Team",
+      "price": "from $699",
+      "period": "yr",
+      "tagline": "Annual support plan, same self-hosted deployment.",
+      "cta": "Email us",
+      "license": "AGPLv3 + support contract",
+      "deployment": "Self-hosted docker",
+      "support": "Email tickets, business-day response"
     },
     "enterprise": {
       "name": "Enterprise",
       "price": "Custom",
       "period": "",
       "tagline": "Commercial license + SLA.",
-      "cta": "Contact sales",
+      "cta": "Email us",
       "license": "Commercial",
-      "deployment": "Self-host or on-prem",
-      "support": "Dedicated CSM"
+      "deployment": "Self-hosted docker or on-prem",
+      "support": "Dedicated support + SLA"
+    },
+    "deploy": {
+      "title": "Quick deploy",
+      "gatewayRole": "API server, :8080",
+      "usageRole": "usage aggregation",
+      "auditRole": "async audit ingestion",
+      "postgres": "Postgres: external",
+      "caption": "Deploy in minutes — gateway, usage, and audit roles run in your own docker; your data never leaves your machines."
     },
     "matrix": {
-      "title": "Feature comparison",
-      "groups": "Feature groups",
-      "groupRouting": "Routing & failover",
-      "groupCost": "Cost control",
-      "groupObservability": "Observability",
-      "groupMultitenancy": "Multi-tenancy",
-      "groupCompatibility": "API compatibility",
-      "sso": "SSO / SAML",
-      "customSla": "Custom SLA",
-      "auditRetention": "Audit retention",
-      "audit30": "30 days",
-      "audit90": "90 days",
-      "auditCustom": "Custom"
+      "title": "Support levels",
+      "groups": "Support",
+      "allFeatures": "All v1.x features",
+      "selfHosted": "Self-hosted docker",
+      "githubSupport": "GitHub Issues support",
+      "emailSupport": "Email ticket support",
+      "responseTime": "Response time",
+      "responseBestEffort": "Best effort",
+      "response24h": "24h business days",
+      "responseSla": "Custom SLA",
+      "upgrade": "Upgrade assistance",
+      "commercialLicense": "Commercial license (AGPLv3 exemption)",
+      "customDev": "Custom SLA & development"
     },
     "faq": {
       "title": "Frequently asked questions",
-      "q1": "Can I self-host under AGPLv3?",
-      "a1": "Yes. The Community edition is AGPLv3. Self-host it on your own infrastructure with no fees. Modifications you distribute must also be AGPLv3.",
-      "q2": "What does the waitlist mean?",
-      "a2": "Hosted Cloud is on our roadmap. Joining the waitlist gets you early access and input on the rollout. No payment is required today.",
-      "q3": "How is Enterprise priced?",
-      "a3": "Enterprise pricing is based on deployment size, support tier, and compliance requirements. Contact sales and we'll come back with a quote within two business days.",
-      "q4": "Do you offer a free trial of paid tiers?",
-      "a4": "Cloud is not yet generally available. Enterprise engagements include a paid pilot scoped to your integration. The Community edition is the long-term free tier."
+      "q1": "Where does my data live?",
+      "a1": "Everything stays in your own docker instances and database. There is no SaaS, no hosted backend, and no data ever flows to us.",
+      "q2": "Do Team and Community differ in features?",
+      "a2": "None. All three editions ship identical features — paid tiers buy support (ticket channel, response time, upgrade assistance), not feature unlocks.",
+      "q3": "What does the Enterprise commercial license solve?",
+      "a3": "Two things: an AGPLv3 exemption (no obligation to open-source your modifications) and dedicated support with an SLA. Deployment stays on your own infrastructure.",
+      "q4": "Can I self-host under AGPLv3?",
+      "a4": "Yes. The Community edition is AGPLv3 — self-host it free of charge; modifications you distribute must remain AGPLv3."
     }
   }
 }
