@@ -1207,31 +1207,45 @@
   "product": {
     "hero": {
       "title": "One gateway. Every LLM provider.",
-      "subtitle": "TokenVis unifies OpenAI and Anthropic behind a single endpoint. Swap providers, manage keys, control costs, and observe every request — without touching application code."
+      "subtitle": "Converge OpenAI, Anthropic, and other providers behind one endpoint — unified keys, rate limits, billing, and audit, so your code talks to a single API. Self-hosted as a docker instance — no SaaS, your data never leaves your infrastructure."
     },
     "problem": {
-      "title": "Why teams adopt a gateway",
-      "card1Title": "Provider lock-in",
-      "card1Body": "Switching providers means rewriting clients, retraining teams, and re-validating output. The cost of moving keeps you on the wrong vendor.",
-      "card2Title": "Cost sprawl",
-      "card2Body": "Per-team API keys, hidden per-model spend, and surprise overage bills. Without per-key budgets, finance has no way to attribute or cap cost.",
-      "card3Title": "Operational complexity",
-      "card3Body": "Five endpoints, five sets of rate limits, five dashboards to check when something breaks. Incident response takes longer than the fix itself."
+      "title": "The pitfalls teams hit",
+      "card1Title": "Keys scattered, risk unmanaged",
+      "card1Body": "Every model ships its own API key, scattered across local configs, CI variables, and config files. Rotation relies on memory and leaks on luck — one stale key breaks every feature that depends on it.",
+      "card2Title": "Fragmented protocols, forced rewrites",
+      "card2Body": "OpenAI and Anthropic use different request and response formats. Switching from GPT to Claude, or A/B testing prices, means rewriting adapters and call logic — expensive to build, harder to roll back.",
+      "card3Title": "Cost black box",
+      "card3Body": "Who called which model, which key is burning money, which product line costs most — finance can't see it and teams can't explain it. Month-end bills surface the problem too late.",
+      "card4Title": "Single-vendor fragility",
+      "card4Body": "When your one provider rate-limits or goes down there is no fallback. Production AI features take the hit directly, and both diagnosis and recovery are reactive.",
+      "card5Title": "No audit trail",
+      "card5Body": "Who used which model when, with what payload — nothing is recorded uniformly. Incidents can't be traced back, and compliance requests can't be answered with evidence."
     },
     "solution": {
-      "title": "How TokenVis fits in",
-      "card1Title": "Drop-in replacement",
-      "card1Body": "Point your existing OpenAI or Anthropic client at the gateway. Change one URL. The rest of your stack stays untouched.",
-      "card2Title": "Per-key budgets",
-      "card2Body": "Issue each team its own API key with its own rate limit and monthly budget. Recharge, deduct, audit — all from one place.",
-      "card3Title": "One audit trail",
-      "card3Body": "Every request, every upstream attempt, every fallback decision. One place to debug, attribute cost, and prove compliance."
+      "title": "How TokenVis solves it",
+      "card1Title": "Managed keys & rate limits",
+      "card1Body": "Issue downstream keys centrally and set per-key rate limits. Keys stop scattering across teams — a leaked one is revoked in seconds.",
+      "card2Title": "One endpoint, protocol translation",
+      "card2Body": "A single /v1 endpoint proxies every upstream model. Point your OpenAI or Anthropic SDK's baseURL at the gateway — zero application changes.",
+      "card3Title": "Usage visibility",
+      "card3Body": "Per-key cost, latency, and token stats. Spend becomes visible, attributable, and controllable for the first time.",
+      "card4Title": "Load balancing & fallback",
+      "card4Body": "The gateway translates protocols and distributes traffic across providers. When one vendor limits or fails, requests fall back automatically.",
+      "card5Title": "Full audit logs",
+      "card5Body": "Every request is recorded — incident forensics and compliance audits are both covered."
     },
     "architecture": {
       "title": "How a request gets routed",
       "client": "Your app",
       "gateway": "TokenVis",
-      "providers": "Upstream LLMs"
+      "providers": "Upstream LLMs",
+      "topology": "Deployment topology",
+      "roleGateway": "API :8080",
+      "roleUsage": "usage aggregation",
+      "roleAudit": "audit ingestion",
+      "postgres": "external",
+      "annotation": "One image, three roles — all running in your own docker."
     },
     "benefits": {
       "title": "What you get",

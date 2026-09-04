@@ -1207,31 +1207,45 @@
   "product": {
     "hero": {
       "title": "一个网关，覆盖所有 LLM 提供商。",
-      "subtitle": "TokenVis 将 OpenAI 与 Anthropic 统一在一个端点之后。无需修改应用代码，即可切换提供商、管理密钥、控制成本并观察每次请求。"
+      "subtitle": "把 OpenAI、Anthropic 等多家供应商的 API 收敛到一个端点，统一管密钥、限流、计费与审计 —— 你的应用代码只和一个接口打交道。docker 实例自部署 —— 没有 SaaS，数据不离开你的基础设施。"
     },
     "problem": {
-      "title": "为什么团队需要网关",
-      "card1Title": "提供商锁定",
-      "card1Body": "切换提供商意味着重写客户端、培训团队、重新验证输出。迁移成本让你留在错误的厂商。",
-      "card2Title": "成本失控",
-      "card2Body": "每个团队各自持钥、模型开销不透明、账单突然超额。缺乏按密钥的预算，财务无法归因或封顶。",
-      "card3Title": "运维复杂",
-      "card3Body": "五个端点、五套速率限制、五个仪表盘。故障响应比修复本身耗时。"
+      "title": "客户在踩的坑",
+      "card1Title": "密钥散落，风险失控",
+      "card1Body": "每个模型一套 API key，散落在工程师本地配置、CI 变量和配置文件里。轮换靠人记、泄露靠人发现，一处出问题，依赖它的功能全线中断。",
+      "card2Title": "协议不统一，换模型要改代码",
+      "card2Body": "OpenAI、Anthropic 各家请求/响应格式不同。想从 GPT 切到 Claude，或做 A/B 比价，就得改适配层、重写调用逻辑，工程成本高、回退难。",
+      "card3Title": "成本黑盒",
+      "card3Body": "谁调了哪个模型、花了多少 token、哪个 key 在烧钱、哪条业务线最贵——财务看不清，业务也说不清。月底账单才发现问题，已经晚了。",
+      "card4Title": "限流与稳定性单点依赖",
+      "card4Body": "单一供应商限流、宕机时没有兜底，生产环境的 AI 功能直接受影响，排查和恢复都被动。",
+      "card5Title": "审计缺失",
+      "card5Body": "谁在什么时候用了哪个模型、传了什么请求——没有统一留痕。出事故时无法回溯，有合规要求时拿不出证据。"
     },
     "solution": {
-      "title": "TokenVis 如何融入",
-      "card1Title": "即插即用",
-      "card1Body": "将现有的 OpenAI 或 Anthropic 客户端指向网关即可，只改一个 URL。",
-      "card2Title": "按密钥预算",
-      "card2Body": "为每个团队签发独立的 API 密钥，配套速率限制和月度预算。充值、扣费、审计一站完成。",
-      "card3Title": "统一审计",
-      "card3Body": "每个请求、每次上游尝试、每次降级决策，调试与归因都在同一处。"
+      "title": "TokenVis 怎么解决",
+      "card1Title": "密钥与限流托管",
+      "card1Body": "统一签发下游 key，按 key 设限流策略。密钥不再散落各团队，泄露可即时吊销。",
+      "card2Title": "统一端点 + 协议翻译",
+      "card2Body": "一个 /v1 端点代理所有上游模型。OpenAI / Anthropic SDK 只需把 baseURL 指向网关，业务代码零改造。",
+      "card3Title": "用量监控",
+      "card3Body": "按 key 统计成本、延迟与 token 用量——成本第一次变得可看清、可分配、可管控。",
+      "card4Title": "负载均衡与兜底",
+      "card4Body": "网关在多家供应商之间做协议转换与流量分发，单一供应商限流或故障时自动兜底。",
+      "card5Title": "全量审计日志",
+      "card5Body": "每一次请求都留痕，满足排障回溯与合规审计要求。"
     },
     "architecture": {
       "title": "请求是如何路由的",
       "client": "你的应用",
       "gateway": "TokenVis",
-      "providers": "上游 LLMs"
+      "providers": "上游 LLMs",
+      "topology": "部署拓扑",
+      "roleGateway": "API :8080",
+      "roleUsage": "用量统计",
+      "roleAudit": "审计落库",
+      "postgres": "外部",
+      "annotation": "单镜像三角色，全部运行在你的 docker 里。"
     },
     "benefits": {
       "title": "你能得到",
