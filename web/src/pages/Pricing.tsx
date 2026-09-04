@@ -6,8 +6,8 @@ type Tier = (typeof TIERS)[number];
 
 const TIER_CTA_HREF: Record<Tier, string> = {
   community: 'https://github.com/chenxiaoli/llm-gateway',
-  team: 'mailto:sales@tokenvis.local?subject=Team%20plan%20inquiry',
-  enterprise: 'mailto:sales@tokenvis.local?subject=Enterprise%20inquiry',
+  team: 'mailto:sales@tokenrouter.local?subject=Team%20plan%20inquiry',
+  enterprise: 'mailto:sales@tokenrouter.local?subject=Enterprise%20inquiry',
 };
 
 const TIER_CARD_STYLE: Record<Tier, string> = {

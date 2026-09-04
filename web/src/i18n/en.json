@@ -1201,7 +1201,7 @@
       "dashboard": "Dashboard"
     },
     "footer": {
-      "tagline": "TokenVis — unified LLM gateway for OpenAI and Anthropic."
+      "tagline": "tokenrouter — unified LLM gateway for OpenAI and Anthropic."
     }
   },
   "product": {
@@ -1223,7 +1223,7 @@
       "card5Body": "Who used which model when, with what payload — nothing is recorded uniformly. Incidents can't be traced back, and compliance requests can't be answered with evidence."
     },
     "solution": {
-      "title": "How TokenVis solves it",
+      "title": "How tokenrouter solves it",
       "card1Title": "Managed keys & rate limits",
       "card1Body": "Issue downstream keys centrally and set per-key rate limits. Keys stop scattering across teams — a leaked one is revoked in seconds.",
       "card2Title": "One endpoint, protocol translation",
@@ -1238,7 +1238,7 @@
     "architecture": {
       "title": "How a request gets routed",
       "client": "Your app",
-      "gateway": "TokenVis",
+      "gateway": "tokenrouter",
       "providers": "Upstream LLMs",
       "topology": "Deployment topology",
       "roleGateway": "API :8080",

@@ -33,7 +33,7 @@ describe('MarketingLayout', () => {
     expect(within(header).getByRole('link', { name: 'Features' })).toBeInTheDocument();
     expect(within(header).getByRole('link', { name: 'Pricing' })).toBeInTheDocument();
     expect(within(header).getByRole('link', { name: 'Docs' })).toBeInTheDocument();
-    expect(within(header).getByText('TokenVis', { selector: 'span' })).toBeInTheDocument();
+    expect(within(header).getByText('tokenrouter', { selector: 'span' })).toBeInTheDocument();
   });
 
   it('renders child via <Outlet />', () => {
@@ -71,7 +71,7 @@ describe('MarketingLayout', () => {
       </Routes>,
       { route: '/' },
     );
-    expect(screen.getByText(/TokenVis — unified LLM gateway/)).toBeInTheDocument();
+    expect(screen.getByText(/tokenrouter — unified LLM gateway/)).toBeInTheDocument();
   });
 
   it('shows "Sign in" button when no token', () => {

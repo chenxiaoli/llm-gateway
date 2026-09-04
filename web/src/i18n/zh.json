@@ -1201,7 +1201,7 @@
       "dashboard": "控制台"
     },
     "footer": {
-      "tagline": "TokenVis — OpenAI 与 Anthropic 的统一 LLM 网关。"
+      "tagline": "tokenrouter —— OpenAI 与 Anthropic 的统一 LLM 网关。"
     }
   },
   "product": {
@@ -1223,7 +1223,7 @@
       "card5Body": "谁在什么时候用了哪个模型、传了什么请求——没有统一留痕。出事故时无法回溯，有合规要求时拿不出证据。"
     },
     "solution": {
-      "title": "TokenVis 怎么解决",
+      "title": "tokenrouter 怎么解决",
       "card1Title": "密钥与限流托管",
       "card1Body": "统一签发下游 key，按 key 设限流策略。密钥不再散落各团队，泄露可即时吊销。",
       "card2Title": "统一端点 + 协议翻译",
@@ -1238,7 +1238,7 @@
     "architecture": {
       "title": "请求是如何路由的",
       "client": "你的应用",
-      "gateway": "TokenVis",
+      "gateway": "tokenrouter",
       "providers": "上游 LLMs",
       "topology": "部署拓扑",
       "roleGateway": "API :8080",

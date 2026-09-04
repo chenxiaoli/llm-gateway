@@ -79,10 +79,10 @@ describe('Pricing page', () => {
     );
     expect(
       within(screen.getByRole('article', { name: 'Team' })).getByRole('link', { name: 'Email us' }),
-    ).toHaveAttribute('href', 'mailto:sales@tokenvis.local?subject=Team%20plan%20inquiry');
+    ).toHaveAttribute('href', 'mailto:sales@tokenrouter.local?subject=Team%20plan%20inquiry');
     expect(
       within(screen.getByRole('article', { name: 'Enterprise' })).getByRole('link', { name: 'Email us' }),
-    ).toHaveAttribute('href', 'mailto:sales@tokenvis.local?subject=Enterprise%20inquiry');
+    ).toHaveAttribute('href', 'mailto:sales@tokenrouter.local?subject=Enterprise%20inquiry');
   });
 
   it('renders docker quick-deploy block with the compose topology', () => {

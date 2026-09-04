@@ -49,7 +49,7 @@ export default function MarketingLayout() {
         <div className="max-w-6xl mx-auto h-14 flex items-center justify-between px-6">
           <Link to="/" className="flex items-center gap-2.5">
             <div className="h-8 w-8 rounded-lg bg-primary flex items-center justify-center text-primary-content font-bold text-sm">TV</div>
-            <span className="font-semibold text-lg">TokenVis</span>
+            <span className="font-semibold text-lg">tokenrouter</span>
           </Link>
           <nav className="flex items-center gap-1">
             {NAV_LINKS.map((link) => (
@@ -91,7 +91,7 @@ export default function MarketingLayout() {
 
       <footer className="border-t border-base-300/40 py-8 px-6">
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <span className="text-sm text-base-content/50 font-mono">TokenVis</span>
+          <span className="text-sm text-base-content/50 font-mono">tokenrouter</span>
           <nav className="flex flex-wrap items-center gap-6 text-sm">
             {NAV_LINKS.map((link) => (
               <Link key={link.path} to={link.path} className="text-base-content/50 hover:text-base-content/80">

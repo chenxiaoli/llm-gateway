@@ -45,7 +45,7 @@ describe('Product page', () => {
 
   it('renders 5 solution cards matching the pain points', () => {
     renderProduct();
-    expect(screen.getByText('How TokenVis solves it')).toBeInTheDocument();
+    expect(screen.getByText('How tokenrouter solves it')).toBeInTheDocument();
     expect(screen.getByText('Managed keys & rate limits')).toBeInTheDocument();
     expect(screen.getByText('One endpoint, protocol translation')).toBeInTheDocument();
     expect(screen.getByText('Usage visibility')).toBeInTheDocument();

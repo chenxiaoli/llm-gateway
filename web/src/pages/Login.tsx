@@ -44,7 +44,7 @@ export default function Login() {
             <div className="h-11 w-11 rounded-xl bg-primary flex items-center justify-center font-bold text-lg text-primary-content tracking-tight">
               TV
             </div>
-            <span className="font-bold text-xl">TokenVis</span>
+            <span className="font-bold text-xl">tokenrouter</span>
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-4 mt-4">
