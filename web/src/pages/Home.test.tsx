@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '../test/render';
 import { Routes, Route } from 'react-router-dom';
 import MarketingLayout from '../components/MarketingLayout';
@@ -94,8 +95,19 @@ describe('Home page', () => {
     expect(screen.getByText('Route requests')).toBeInTheDocument();
     expect(screen.getByText('Monitor usage')).toBeInTheDocument();
     expect(screen.getByText('Quick Start')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'OpenAI SDK' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Anthropic SDK' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'OpenAI SDK' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Anthropic SDK' })).toBeInTheDocument();
+  });
+
+  it('switches Quick Start protocol tabs', async () => {
+    renderHome();
+    expect(screen.getByText('openai-client.ts')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Anthropic SDK' }));
+    expect(screen.getByText('anthropic-client.ts')).toBeInTheDocument();
+    expect(screen.getByText(/\/v1\/messages/)).toBeInTheDocument();
+    expect(screen.getAllByText(/localhost:8080/).length).toBeGreaterThan(0);
+    expect(screen.getByRole('tab', { name: 'Anthropic SDK' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'OpenAI SDK' })).toHaveAttribute('aria-selected', 'false');
   });
 
   it('renders CTA with console and pricing actions', () => {

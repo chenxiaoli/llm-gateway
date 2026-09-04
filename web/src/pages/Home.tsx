@@ -83,6 +83,11 @@ const VALUES = [
 
 const AUDIENCES = ['home.audience.a1', 'home.audience.a2', 'home.audience.a3', 'home.audience.a4'] as const;
 
+const TAB_LABELS: Record<Protocol, string> = {
+  openai: 'home.quickStart.openaiSdk',
+  anthropic: 'home.quickStart.anthropicSdk',
+};
+
 export default function Home() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -264,7 +269,7 @@ export default function Home() {
                 <div key={step.title} className="relative">
                   <div className="flex items-center gap-3 mb-4">
                     <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
-                      <Icon className="h-5 w-5 text-primary" />
+                      <Icon className="h-5 w-5 text-primary" aria-hidden="true" />
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-mono text-base-content/30">{String(i + 1).padStart(2, '0')}</span>
@@ -274,7 +279,7 @@ export default function Home() {
                   <p className="text-base text-base-content/55 leading-relaxed pl-[52px]">{step.desc}</p>
                   {i < steps.length - 1 && (
                     <div className="hidden md:block absolute top-5 -right-4 w-8">
-                      <ChevronRight className="h-4 w-4 text-base-content/20" />
+                      <ChevronRight className="h-4 w-4 text-base-content/20" aria-hidden="true" />
                     </div>
                   )}
                 </div>
@@ -292,10 +297,14 @@ export default function Home() {
           </h2>
           <div className="max-w-3xl mx-auto">
             {/* Protocol tabs */}
-            <div className="flex items-center gap-1 mb-4">
+            <div className="flex items-center gap-1 mb-4" role="tablist">
               {(['openai', 'anthropic'] as Protocol[]).map((p) => (
                 <button
                   key={p}
+                  role="tab"
+                  id={`quickstart-tab-${p}`}
+                  aria-selected={activeProtocol === p}
+                  aria-controls="quickstart-code"
                   onClick={() => setActiveProtocol(p)}
                   className={`px-4 py-2 rounded-lg text-base font-medium transition-all cursor-pointer ${
                     activeProtocol === p
@@ -303,13 +312,18 @@ export default function Home() {
                       : 'text-base-content/50 hover:text-base-content/70'
                   }`}
                 >
-                  {p === 'openai' ? t('home.quickStart.openaiSdk') : t('home.quickStart.anthropicSdk')}
+                  {t(TAB_LABELS[p])}
                 </button>
               ))}
             </div>
 
             {/* Code block */}
-            <div className="rounded-2xl border border-base-300/50 bg-base-100 overflow-hidden">
+            <div
+              className="rounded-2xl border border-base-300/50 bg-base-100 overflow-hidden"
+              id="quickstart-code"
+              role="tabpanel"
+              aria-labelledby={`quickstart-tab-${activeProtocol}`}
+            >
               {/* Window chrome */}
               <div className="flex items-center gap-3 px-5 py-3 border-b border-base-300/40 bg-base-200/30">
                 <div className="flex gap-1.5">
