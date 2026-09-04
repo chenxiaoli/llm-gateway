@@ -105,14 +105,14 @@ The waitlist question is deleted with the Cloud tier.
   - Label: 部署拓扑 / Deployment topology
   - Three role chips (from the real single image): `gateway`（API :8080）/ `usage-worker`（用量统计）/ `audit-worker`（审计落库）, plus an external-dependency chip: Postgres（外部）
   - Annotation line: 单镜像三角色，全部运行在你的 docker 里。/ One image, three roles — all running in your own docker.
-- Benefits section unchanged (already covers the copy's 价值 points: 统一 API、智能路由、成本可控、审计留痕、多租户、即插即用).
+- Benefits section — **removed** (post-review fix, 2026-09-04): after the 5-solution restructure it duplicated 4/6 cards (统一 API ≈ solution 2, 智能路由 ≈ solution 4, 审计留痕 ≈ solution 5, 即插即用 ≈ solution 2 body), and its only unique card claimed 多租户 — a v2.x feature that does not exist in v1.x (flat `users` table, roles `admin`/`user`, no orgs/invitations; zero grep hits for org/tenant/invite in `crates/`). The two real, unique details (月度预算 `budget_monthly`, 可充值余额 accounts/transactions tables) were folded into solution card 3's body.
 
 ## Features page (smallest change)
 
 - **Hero subtitle** replaced:
   - zh: 全部功能，每个版本都全量包含 —— 版本之间只有支持等级不同。
   - en: Every feature, in every edition — tiers differ only in support level.
-- The 5 feature sections are unchanged (verified against v1.x source in the previous round; `Model fallback chains` already corrected).
+- The `multitenancy` section is **removed** (post-review fix, 2026-09-04): it claimed orgs / member roles / email invitations / platform admins — all v2.x features absent from v1.x. 4 sections remain: routing, cost, observability, compatibility (which matches the tokenrouter copy's capability table — it lists no multi-tenancy). The other sections are unchanged (verified against v1.x source in the previous round; `Model fallback chains` already corrected).
 
 ## i18n changes (en + zh, mirrored)
 
@@ -127,7 +127,9 @@ The waitlist question is deleted with the Cloud tier.
 | `product.hero.subtitle` | Reworded to the copy's positioning line + self-hosting sentence |
 | `product.problem.card1-5*` / `product.solution.card1-5*` | **Replaced** — 5 problem cards + 5 solution cards from the tokenrouter copy (old 3+3 card keys deleted) |
 | `product.architecture.*` | Add topology label + 3 role labels + postgres label + annotation |
+| `product.benefits.*` | **Deleted entirely** (post-review fix — duplicated the solution cards; 多租户 claim false in v1.x); `product.solution.card3Body` gains 月度预算 / 可充值余额 |
 | `features.hero.subtitle` | Replaced per above |
+| `features.multitenancy.*` | **Deleted entirely** (post-review fix — orgs/roles/invitations are v2.x-only) |
 
 ## Launch blocker (must do before tagging any release that includes this)
 
@@ -136,8 +138,8 @@ The waitlist question is deleted with the Cloud tier.
 ## Testing
 
 - `Pricing.test.tsx` — rewrite: 3 tier cards (Team replaces Cloud; Team shows 起步价/from-price), 3 CTAs (GitHub + 2 mailto), deploy block renders 3 role labels, matrix has the 8 support rows with correct ✓/—/text cells, FAQ has the 4 new questions.
-- `Product.test.tsx` — add: deployment topology renders `gateway` / `usage-worker` / `audit-worker` role chips + Postgres label; rewrite the problem/solution tests for 5 cards each (new titles); update the hero subtitle assertion to the reworded copy.
-- `Features.test.tsx` — update hero subtitle assertion; 5 section tests unchanged.
+- `Product.test.tsx` — add: deployment topology renders `gateway` / `usage-worker` / `audit-worker` role chips + Postgres label; rewrite the problem/solution tests for 5 cards each (new titles); update the hero subtitle assertion to the reworded copy; benefits tests replaced with absence assertions (`What you get` / `Multi-tenant` absent) plus a budget/balance regex on solution card 3 (post-review fix).
+- `Features.test.tsx` — update hero subtitle assertion; section test now covers the 4 remaining headings and asserts `Multi-tenancy` is absent (post-review fix).
 - `MarketingLayout` tests unchanged.
 - Full suite + `npm run build` must pass.
 

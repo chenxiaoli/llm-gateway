@@ -30,7 +30,7 @@ describe('Features page', () => {
     ).toBeInTheDocument();
   });
 
-  it('renders all 5 feature section headings', () => {
+  it('renders all 4 feature section headings', () => {
     renderWithProviders(
       <Routes>
         <Route element={<MarketingLayout />}>
@@ -42,8 +42,8 @@ describe('Features page', () => {
     expect(screen.getByText('Routing & failover')).toBeInTheDocument();
     expect(screen.getByText('Cost control')).toBeInTheDocument();
     expect(screen.getByText('Observability')).toBeInTheDocument();
-    expect(screen.getByText('Multi-tenancy')).toBeInTheDocument();
     expect(screen.getByText('API compatibility')).toBeInTheDocument();
+    expect(screen.queryByText('Multi-tenancy')).not.toBeInTheDocument();
   });
 
   it('renders routing section sub-bullets', () => {

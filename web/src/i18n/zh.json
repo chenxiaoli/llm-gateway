@@ -1229,7 +1229,7 @@
       "card2Title": "统一端点 + 协议翻译",
       "card2Body": "一个 /v1 端点代理所有上游模型。OpenAI / Anthropic SDK 只需把 baseURL 指向网关，业务代码零改造。",
       "card3Title": "用量监控",
-      "card3Body": "按 key 统计成本、延迟与 token 用量——成本第一次变得可看清、可分配、可管控。",
+      "card3Body": "按 key 统计成本、延迟与 token 用量——月度预算与可充值余额封顶，成本第一次变得可看清、可分配、可管控。",
       "card4Title": "负载均衡与兜底",
       "card4Body": "网关在多家供应商之间做协议转换与流量分发，单一供应商限流或故障时自动兜底。",
       "card5Title": "全量审计日志",
@@ -1246,21 +1246,6 @@
       "roleAudit": "审计落库",
       "postgres": "外部",
       "annotation": "单镜像三角色，全部运行在你的 docker 里。"
-    },
-    "benefits": {
-      "title": "你能得到",
-      "benefit1Title": "统一 API",
-      "benefit1Body": "OpenAI 与 Anthropic 共用一个端点。新增提供商无需改动代码。",
-      "benefit2Title": "智能路由",
-      "benefit2Body": "按模型降级、加权通道路由，上游波动时请求依然稳定。",
-      "benefit3Title": "成本可控",
-      "benefit3Body": "按密钥速率限制、月度预算、可充值余额。财务可以在失控前封顶。",
-      "benefit4Title": "审计留痕",
-      "benefit4Body": "每次请求都记录完整路由链，降级历史一并可见。",
-      "benefit5Title": "多租户",
-      "benefit5Body": "组织、成员角色、邀请机制。一个平台，多个隔离租户。",
-      "benefit6Title": "即插即用",
-      "benefit6Body": "与 OpenAI / Anthropic 同样的协议，SSE 流式开箱即用。"
     }
   },
   "features": {
@@ -1290,14 +1275,6 @@
       "sub2": "用量指标 — 今日 / 本月 / 成本 / token / 延迟",
       "sub3": "实时请求流",
       "sub4": "按密钥成本归因"
-    },
-    "multitenancy": {
-      "title": "多租户",
-      "body": "一个平台，多个隔离租户。",
-      "sub1": "组织 — 隔离的租户边界",
-      "sub2": "成员角色 — owner / admin / viewer",
-      "sub3": "邮件邀请与 token 化 URL",
-      "sub4": "平台管理员隔离"
     },
     "compatibility": {
       "title": "API 兼容性",

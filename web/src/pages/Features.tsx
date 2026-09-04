@@ -1,4 +1,4 @@
-import { GitFork, Wallet, Activity, Users, Plug } from 'lucide-react';
+import { GitFork, Wallet, Activity, Plug } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 const SECTIONS = [
@@ -19,12 +19,6 @@ const SECTIONS = [
     titleKey: 'features.observability.title',
     bodyKey: 'features.observability.body',
     subKeys: ['features.observability.sub1', 'features.observability.sub2', 'features.observability.sub3', 'features.observability.sub4'],
-  },
-  {
-    icon: Users,
-    titleKey: 'features.multitenancy.title',
-    bodyKey: 'features.multitenancy.body',
-    subKeys: ['features.multitenancy.sub1', 'features.multitenancy.sub2', 'features.multitenancy.sub3', 'features.multitenancy.sub4'],
   },
   {
     icon: Plug,

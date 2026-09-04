@@ -1229,7 +1229,7 @@
       "card2Title": "One endpoint, protocol translation",
       "card2Body": "A single /v1 endpoint proxies every upstream model. Point your OpenAI or Anthropic SDK's baseURL at the gateway — zero application changes.",
       "card3Title": "Usage visibility",
-      "card3Body": "Per-key cost, latency, and token stats. Spend becomes visible, attributable, and controllable for the first time.",
+      "card3Body": "Per-key cost, latency, and token stats, with monthly budgets and rechargeable balances to cap spend — visible, attributable, and controllable for the first time.",
       "card4Title": "Load balancing & fallback",
       "card4Body": "The gateway translates protocols and distributes traffic across providers. When one vendor limits or fails, requests fall back automatically.",
       "card5Title": "Full audit logs",
@@ -1246,21 +1246,6 @@
       "roleAudit": "audit ingestion",
       "postgres": "external",
       "annotation": "One image, three roles — all running in your own docker."
-    },
-    "benefits": {
-      "title": "What you get",
-      "benefit1Title": "Unified API",
-      "benefit1Body": "OpenAI and Anthropic behind one endpoint. Add more providers without code changes.",
-      "benefit2Title": "Smart routing",
-      "benefit2Body": "Per-model failover and weighted channel routing keep requests flowing when upstreams wobble.",
-      "benefit3Title": "Cost control",
-      "benefit3Body": "Per-key rate limits, monthly budgets, and rechargeable balances. Finance can cap spend before it caps you.",
-      "benefit4Title": "Audit trail",
-      "benefit4Body": "Every request logged with the full routing chain. Fallback history included.",
-      "benefit5Title": "Multi-tenant",
-      "benefit5Body": "Organizations with member roles and invitations. One platform, many isolated tenants.",
-      "benefit6Title": "Drop-in",
-      "benefit6Body": "Same wire protocols as OpenAI and Anthropic. Streaming SSE works out of the box."
     }
   },
   "features": {
@@ -1290,14 +1275,6 @@
       "sub2": "Usage metrics — today / month / cost / tokens / latency",
       "sub3": "Real-time recent requests feed",
       "sub4": "Per-key cost attribution"
-    },
-    "multitenancy": {
-      "title": "Multi-tenancy",
-      "body": "One platform, many isolated tenants.",
-      "sub1": "Organizations — isolated tenant boundaries",
-      "sub2": "Member roles — owner / admin / viewer",
-      "sub3": "Email invitations with tokenized URLs",
-      "sub4": "Platform admin separation"
     },
     "compatibility": {
       "title": "API compatibility",

@@ -1,4 +1,4 @@
-import { GitFork, Wallet, Activity, Users, Plug, Zap, ShieldCheck } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 const PROBLEM_CARDS = [
@@ -15,15 +15,6 @@ const SOLUTION_CARDS = [
   { titleKey: 'product.solution.card3Title', bodyKey: 'product.solution.card3Body' },
   { titleKey: 'product.solution.card4Title', bodyKey: 'product.solution.card4Body' },
   { titleKey: 'product.solution.card5Title', bodyKey: 'product.solution.card5Body' },
-];
-
-const BENEFITS = [
-  { icon: Plug, titleKey: 'product.benefits.benefit1Title', bodyKey: 'product.benefits.benefit1Body' },
-  { icon: Zap, titleKey: 'product.benefits.benefit2Title', bodyKey: 'product.benefits.benefit2Body' },
-  { icon: Wallet, titleKey: 'product.benefits.benefit3Title', bodyKey: 'product.benefits.benefit3Body' },
-  { icon: Activity, titleKey: 'product.benefits.benefit4Title', bodyKey: 'product.benefits.benefit4Body' },
-  { icon: Users, titleKey: 'product.benefits.benefit5Title', bodyKey: 'product.benefits.benefit5Body' },
-  { icon: GitFork, titleKey: 'product.benefits.benefit6Title', bodyKey: 'product.benefits.benefit6Body' },
 ];
 
 export default function Product() {
@@ -123,27 +114,6 @@ export default function Product() {
             <p className="mt-6 text-center text-sm text-base-content/50">
               {t('product.architecture.annotation')}
             </p>
-          </div>
-        </div>
-      </section>
-
-      {/* Benefits */}
-      <section className="py-20 px-6">
-        <div className="max-w-6xl mx-auto">
-          <h2 className="text-base font-semibold uppercase tracking-widest text-base-content/40 text-center mb-16">
-            {t('product.benefits.title')}
-          </h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {BENEFITS.map((b) => {
-              const Icon = b.icon;
-              return (
-                <div key={b.titleKey} className="rounded-2xl border border-base-300/50 bg-base-100 p-6">
-                  <Icon className="h-6 w-6 text-primary mb-3" />
-                  <h3 className="text-lg font-semibold mb-2">{t(b.titleKey)}</h3>
-                  <p className="text-sm text-base-content/55 leading-relaxed">{t(b.bodyKey)}</p>
-                </div>
-              );
-            })}
           </div>
         </div>
       </section>
