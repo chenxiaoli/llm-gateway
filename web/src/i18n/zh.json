@@ -1153,26 +1153,80 @@
     "goHome": "返回首页"
   },
   "home": {
-    "brand": "TokenVis",
+    "brand": "tokenrouter",
     "dashboard": "控制台",
-    "docs": "文档",
-    "docs.userGuide": "用户指南",
-    "docs.adminGuide": "管理指南",
     "hero": {
-      "title1": "即插即用",
-      "title2": "兼容 OpenAI 和 Anthropic SDK",
-      "description": "只需切换现有客户端的 baseURL 即可使用。网关统一管理密钥、限速、成本追踪和多提供商故障转移 —— 无需修改应用代码。",
+      "badge": "自托管 · 数据不出域",
+      "title1": "一个端点",
+      "title2": "接入所有大模型",
+      "description": "自托管的统一 LLM 网关。把 OpenAI、Anthropic 等多家供应商的 API 收敛到一个端点，统一管密钥、限流、计费与审计 —— 你的应用代码只和一个接口打交道。",
       "getStarted": "开始使用",
-      "seeHowItWorks": "了解工作原理"
+      "seeHowItWorks": "快速开始"
+    },
+    "pain": {
+      "title": "客户在踩的坑",
+      "item1Title": "密钥散落、风险失控",
+      "item1Line": "每个模型一套 key，轮换靠人记，泄露靠人发现。",
+      "item2Title": "协议不统一，换模型就要改代码",
+      "item2Line": "从 GPT 切到 Claude，得重写适配层。",
+      "item3Title": "成本黑盒",
+      "item3Line": "哪个 key 在烧钱，月底才知道。",
+      "item4Title": "限流与稳定性单点依赖",
+      "item4Line": "单一供应商宕机，没有兜底。",
+      "item5Title": "审计缺失",
+      "item5Line": "出事故无法回溯，合规拿不出证据。",
+      "moreLabel": "了解完整方案"
+    },
+    "capability": {
+      "title": "核心能力",
+      "c1Title": "统一端点",
+      "c1Line": "一个 /v1 端点代理所有上游模型。",
+      "c2Title": "供应商与渠道管理",
+      "c2Line": "新增模型 = 加一条渠道，不碰业务代码。",
+      "c3Title": "协议翻译 + 负载均衡",
+      "c3Line": "网关做协议转换与流量分发，多家供应商互为兜底。",
+      "c4Title": "密钥与限流托管",
+      "c4Line": "统一签发下游 key，泄露可即时吊销。",
+      "c5Title": "用量监控",
+      "c5Line": "按 key 统计成本、延迟、token 用量。",
+      "c6Title": "全量审计日志",
+      "c6Line": "每一次请求都留痕。",
+      "c7Title": "自托管",
+      "c7Line": "部署在你自己的环境，数据不出域。",
+      "moreLabel": "查看全部功能"
+    },
+    "value": {
+      "title": "客户得到的价值",
+      "v1Label": "研发提效",
+      "v1Line": "试新模型、做比价，从天级降到分钟级。",
+      "v2Label": "成本可控",
+      "v2Line": "按 key、按模型看清钱花在哪。",
+      "v3Label": "更稳",
+      "v3Line": "单一供应商故障时自动兜底。",
+      "v4Label": "安全合规",
+      "v4Line": "密钥集中托管，请求全留痕。",
+      "v5Label": "自主可控",
+      "v5Line": "选型、数据、扩容都掌握在自己手里。"
+    },
+    "audience": {
+      "title": "适用谁",
+      "a1": "在多个大模型间切换、比价、做 fallback 的 AI 团队",
+      "a2": "统一管理内部 API key 与成本的平台 · 中台团队",
+      "a3": "对数据驻留与调用审计有要求的企业（金融、政企、医疗）",
+      "a4": "对外提供 AI 能力的 SaaS / 应用开发商"
     },
     "howItWorks": {
-      "title": "工作原理",
-      "step1Title": "配置提供商",
-      "step1Desc": "添加上游 LLM 提供商，设置包含 API 密钥、模型和路由规则的通道。",
-      "step2Title": "路由请求",
-      "step2Desc": "通过单一端点发送请求。网关处理协议转换和负载均衡。",
+      "title": "三步跑起来",
+      "step1Title": "配置上游与渠道",
+      "step1Desc": "后台配置上游供应商、模型与路由规则。",
+      "step2Title": "统一端点发请求",
+      "step2Desc": "网关做协议翻译与负载均衡，业务代码零改造。",
       "step3Title": "监控用量",
-      "step3Desc": "按密钥追踪成本、延迟和 Token 用量。每个请求都有完整的审计日志。"
+      "step3Desc": "按 key 监控成本、延迟与 token 用量。"
+    },
+    "docs": {
+      "userGuide": "用户指南",
+      "adminGuide": "管理指南"
     },
     "quickStart": {
       "title": "快速开始",
@@ -1183,12 +1237,13 @@
       "dropIn": "直接使用现有 SDK — 只需更改 <code>baseURL</code>"
     },
     "cta": {
-      "title": "准备好开始了吗？",
-      "description": "几分钟内即可设置网关。配置提供商、创建 API 密钥，开始路由请求。",
-      "goToDashboard": "进入控制台"
+      "title": "把「调模型」变成「用一个 API」",
+      "description": "自托管，分钟级部署，数据不出域。",
+      "goToDashboard": "进入控制台",
+      "seePricing": "查看价格"
     },
     "footer": {
-      "brand": "TokenVis"
+      "brand": "tokenrouter"
     }
   },
   "marketing": {

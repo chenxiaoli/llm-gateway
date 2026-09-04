@@ -1,6 +1,23 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { ArrowRight, Terminal, Zap, Shield, BarChart3, ChevronRight, Layers } from 'lucide-react';
+import { useNavigate, Link } from 'react-router-dom';
+import {
+  ArrowRight,
+  Terminal,
+  Zap,
+  BarChart3,
+  ChevronRight,
+  Layers,
+  Shield,
+  Globe,
+  Shuffle,
+  KeyRound,
+  ScrollText,
+  Server,
+  Wallet,
+  ShieldCheck,
+  Lock,
+  Compass,
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../components/ui/Button';
 import { getToken } from '../api/client';
@@ -16,8 +33,8 @@ const codeExamples: Record<Protocol, { curl: { lines: string[]; prompt: string }
     sdk: `import OpenAI from 'openai';
 
 const client = new OpenAI({
-  apiKey: 'sk-xxxx',
-  baseURL: 'http://localhost:8080/v1',
+  apiKey: 'sk-xxxx',                        // tokenrouter-issued key
+  baseURL: 'http://localhost:8080/v1',      // your tokenrouter gateway
 });
 
 const chat = await client.chat.completions.create({
@@ -32,8 +49,8 @@ const chat = await client.chat.completions.create({
     sdk: `import Anthropic from '@anthropic-ai/sdk';
 
 const client = new Anthropic({
-  apiKey: 'sk-xxxx',
-  baseURL: 'http://localhost:8080/v1',
+  apiKey: 'sk-xxxx',                        // tokenrouter-issued key
+  baseURL: 'http://localhost:8080/v1',      // your tokenrouter gateway
 });
 
 const message = await client.messages.create({
@@ -43,6 +60,28 @@ const message = await client.messages.create({
 });`,
   },
 };
+
+const PAIN_ITEMS = [1, 2, 3, 4, 5] as const;
+
+const CAPABILITIES = [
+  { icon: Globe, titleKey: 'home.capability.c1Title', lineKey: 'home.capability.c1Line' },
+  { icon: Layers, titleKey: 'home.capability.c2Title', lineKey: 'home.capability.c2Line' },
+  { icon: Shuffle, titleKey: 'home.capability.c3Title', lineKey: 'home.capability.c3Line' },
+  { icon: KeyRound, titleKey: 'home.capability.c4Title', lineKey: 'home.capability.c4Line' },
+  { icon: BarChart3, titleKey: 'home.capability.c5Title', lineKey: 'home.capability.c5Line' },
+  { icon: ScrollText, titleKey: 'home.capability.c6Title', lineKey: 'home.capability.c6Line' },
+  { icon: Server, titleKey: 'home.capability.c7Title', lineKey: 'home.capability.c7Line' },
+];
+
+const VALUES = [
+  { icon: Zap, labelKey: 'home.value.v1Label', lineKey: 'home.value.v1Line' },
+  { icon: Wallet, labelKey: 'home.value.v2Label', lineKey: 'home.value.v2Line' },
+  { icon: ShieldCheck, labelKey: 'home.value.v3Label', lineKey: 'home.value.v3Line' },
+  { icon: Lock, labelKey: 'home.value.v4Label', lineKey: 'home.value.v4Line' },
+  { icon: Compass, labelKey: 'home.value.v5Label', lineKey: 'home.value.v5Line' },
+];
+
+const AUDIENCES = ['home.audience.a1', 'home.audience.a2', 'home.audience.a3', 'home.audience.a4'] as const;
 
 export default function Home() {
   const { t } = useTranslation();
@@ -75,6 +114,9 @@ export default function Home() {
       <section className="pt-16 pb-20 px-6">
         <div className="max-w-6xl mx-auto">
           <div className="max-w-2xl">
+            <div className="inline-flex items-center rounded-full border border-base-300/50 px-3.5 py-1.5 mb-6 text-xs font-medium uppercase tracking-widest text-base-content/60">
+              {t('home.hero.badge')}
+            </div>
             <h1 className="text-5xl sm:text-6xl font-bold tracking-tight leading-[1.1] mb-6">
               {t('home.hero.title1')}
               <br />
@@ -100,6 +142,111 @@ export default function Home() {
                 {t('home.hero.seeHowItWorks')}
               </Button>
             </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Pain points */}
+      <section className="py-20 px-6">
+        <div className="max-w-4xl mx-auto">
+          <h2 className="text-base font-semibold uppercase tracking-widest text-base-content/40 text-center mb-16">
+            {t('home.pain.title')}
+          </h2>
+          <ul className="space-y-5 mb-12">
+            {PAIN_ITEMS.map((n) => (
+              <li key={n} className="flex items-baseline gap-4">
+                <span className="text-xs font-mono text-base-content/30 shrink-0 w-6">
+                  {String(n).padStart(2, '0')}
+                </span>
+                <p className="text-base leading-relaxed">
+                  <span className="font-semibold">{t(`home.pain.item${n}Title`)}</span>
+                  <span className="text-base-content/55"> — {t(`home.pain.item${n}Line`)}</span>
+                </p>
+              </li>
+            ))}
+          </ul>
+          <div className="text-center">
+            <Link
+              to="/product"
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline"
+            >
+              {t('home.pain.moreLabel')}
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      {/* Capabilities */}
+      <section className="py-20 px-6">
+        <div className="max-w-6xl mx-auto">
+          <h2 className="text-base font-semibold uppercase tracking-widest text-base-content/40 text-center mb-16">
+            {t('home.capability.title')}
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-12">
+            {CAPABILITIES.map((c) => {
+              const Icon = c.icon;
+              return (
+                <div key={c.titleKey} className="rounded-2xl border border-base-300/50 bg-base-100 p-6">
+                  <Icon className="h-5 w-5 text-primary mb-3" aria-hidden="true" />
+                  <h3 className="text-base font-semibold mb-1.5">{t(c.titleKey)}</h3>
+                  <p className="text-sm text-base-content/55 leading-relaxed">{t(c.lineKey)}</p>
+                </div>
+              );
+            })}
+          </div>
+          <div className="text-center">
+            <Link
+              to="/features"
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline"
+            >
+              {t('home.capability.moreLabel')}
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      {/* Values */}
+      <section className="py-20 px-6">
+        <div className="max-w-6xl mx-auto">
+          <h2 className="text-base font-semibold uppercase tracking-widest text-base-content/40 text-center mb-16">
+            {t('home.value.title')}
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-8 max-w-4xl mx-auto">
+            {VALUES.map((v) => {
+              const Icon = v.icon;
+              return (
+                <div key={v.labelKey} className="flex items-start gap-4">
+                  <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
+                    <Icon className="h-5 w-5 text-primary" aria-hidden="true" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-semibold">{t(v.labelKey)}</h3>
+                    <p className="text-sm text-base-content/55 leading-relaxed">{t(v.lineKey)}</p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* Audiences */}
+      <section className="py-20 px-6">
+        <div className="max-w-4xl mx-auto text-center">
+          <h2 className="text-base font-semibold uppercase tracking-widest text-base-content/40 text-center mb-12">
+            {t('home.audience.title')}
+          </h2>
+          <div className="flex flex-wrap justify-center gap-3">
+            {AUDIENCES.map((key) => (
+              <span
+                key={key}
+                className="rounded-full border border-base-300/50 bg-base-100 px-4 py-2 text-sm text-base-content/70"
+              >
+                {t(key)}
+              </span>
+            ))}
           </div>
         </div>
       </section>
@@ -233,6 +380,9 @@ export default function Home() {
               >
                 {t('home.cta.goToDashboard')}
               </Button>
+              <Link to="/pricing" className="btn btn-lg">
+                {t('home.cta.seePricing')}
+              </Link>
             </div>
           </div>
         </div>

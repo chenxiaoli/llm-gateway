@@ -1153,26 +1153,80 @@
     "goHome": "Go to Home"
   },
   "home": {
-    "brand": "TokenVis",
+    "brand": "tokenrouter",
     "dashboard": "Dashboard",
-    "docs": "Docs",
-    "docs.userGuide": "User Guide",
-    "docs.adminGuide": "Admin Guide",
     "hero": {
-      "title2": "OpenAI and Anthropic SDKs",
-      "description": "Switch the baseURL on your existing client. The gateway handles keys, rate limits, cost tracking, and multi-provider failover — no application changes required.",
+      "badge": "Self-hosted · your data never leaves",
+      "title1": "One endpoint",
+      "title2": "Every LLM provider",
+      "description": "The self-hosted unified LLM gateway. Converge OpenAI, Anthropic, and other providers behind one endpoint — unified keys, rate limits, billing, and audit — so your code talks to a single API.",
       "getStarted": "Get Started",
-      "seeHowItWorks": "See how it works",
-      "title1": "Drop-in compatible"
+      "seeHowItWorks": "Quick start"
+    },
+    "pain": {
+      "title": "The pitfalls teams hit",
+      "item1Title": "Keys scattered, risk unmanaged",
+      "item1Line": "One key per model; rotation by memory, leaks by luck.",
+      "item2Title": "Fragmented protocols",
+      "item2Line": "Switching from GPT to Claude means rewriting adapters.",
+      "item3Title": "Cost black box",
+      "item3Line": "Which key is burning money surfaces at month-end.",
+      "item4Title": "Single-vendor fragility",
+      "item4Line": "One provider outage and there is no fallback.",
+      "item5Title": "No audit trail",
+      "item5Line": "Incidents can't be traced; compliance can't be answered.",
+      "moreLabel": "See the full story"
+    },
+    "capability": {
+      "title": "Core capabilities",
+      "c1Title": "Unified endpoint",
+      "c1Line": "One /v1 endpoint proxies every upstream model.",
+      "c2Title": "Provider & channel management",
+      "c2Line": "Adding a model means adding a channel — no code changes.",
+      "c3Title": "Protocol translation + load balancing",
+      "c3Line": "The gateway translates and distributes; providers back each other up.",
+      "c4Title": "Managed keys & rate limits",
+      "c4Line": "Issue downstream keys centrally; revoke leaks in seconds.",
+      "c5Title": "Usage monitoring",
+      "c5Line": "Per-key cost, latency, and token stats.",
+      "c6Title": "Full audit logs",
+      "c6Line": "Every request recorded.",
+      "c7Title": "Self-hosted",
+      "c7Line": "Runs in your own environment; data never leaves.",
+      "moreLabel": "Explore all features"
+    },
+    "value": {
+      "title": "The value you get",
+      "v1Label": "Ship faster",
+      "v1Line": "Try models and compare prices in minutes, not days.",
+      "v2Label": "Cost under control",
+      "v2Line": "See spend per key and per model.",
+      "v3Label": "More resilient",
+      "v3Line": "Automatic fallback when a vendor fails.",
+      "v4Label": "Secure & compliant",
+      "v4Line": "Keys centralized, requests recorded.",
+      "v5Label": "Sovereign",
+      "v5Line": "Model choice, data, and scaling stay in your hands."
+    },
+    "audience": {
+      "title": "Who it's for",
+      "a1": "AI teams switching, price-comparing, and failing over across models",
+      "a2": "Platform teams unifying internal API keys and costs",
+      "a3": "Enterprises with data-residency and audit requirements (finance, government, healthcare)",
+      "a4": "SaaS and app vendors shipping AI features"
     },
     "howItWorks": {
-      "title": "How it works",
-      "step1Title": "Configure Providers",
-      "step1Desc": "Add upstream LLM providers and set up channels with API keys, models, and routing rules.",
-      "step2Title": "Route Requests",
-      "step2Desc": "Send requests through a single endpoint. The gateway handles protocol translation and load balancing.",
-      "step3Title": "Monitor Usage",
-      "step3Desc": "Track costs, latency, and token usage per key. Full audit logs for every request."
+      "title": "Up and running in three steps",
+      "step1Title": "Configure providers",
+      "step1Desc": "Set up upstream providers, models, and routing rules in the console.",
+      "step2Title": "Route requests",
+      "step2Desc": "The gateway translates protocols and load-balances — zero app changes.",
+      "step3Title": "Monitor usage",
+      "step3Desc": "Track cost, latency, and tokens per key."
+    },
+    "docs": {
+      "userGuide": "User Guide",
+      "adminGuide": "Admin Guide"
     },
     "quickStart": {
       "title": "Quick Start",
@@ -1183,12 +1237,13 @@
       "dropIn": "Drop in your existing SDK — just change the <code>baseURL</code>"
     },
     "cta": {
-      "title": "Ready to get started?",
-      "description": "Set up your gateway in minutes. Configure providers, create API keys, and start routing requests.",
-      "goToDashboard": "Go to Dashboard"
+      "title": "From \"calling models\" to \"one API\"",
+      "description": "Self-hosted, deployed in minutes, data never leaves your machines.",
+      "goToDashboard": "Go to Console",
+      "seePricing": "See pricing"
     },
     "footer": {
-      "brand": "TokenVis"
+      "brand": "tokenrouter"
     }
   },
   "marketing": {
