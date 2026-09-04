@@ -1190,5 +1190,170 @@
     "footer": {
       "brand": "TokenVis"
     }
+  },
+  "marketing": {
+    "nav": {
+      "product": "产品",
+      "features": "功能",
+      "pricing": "价格",
+      "docs": "文档",
+      "signIn": "登录",
+      "dashboard": "控制台"
+    },
+    "footer": {
+      "tagline": "TokenVis — OpenAI 与 Anthropic 的统一 LLM 网关。"
+    }
+  },
+  "product": {
+    "hero": {
+      "title": "一个网关，覆盖所有 LLM 提供商。",
+      "subtitle": "TokenVis 将 OpenAI 与 Anthropic 统一在一个端点之后。无需修改应用代码，即可切换提供商、管理密钥、控制成本并观察每次请求。"
+    },
+    "problem": {
+      "title": "为什么团队需要网关",
+      "card1Title": "提供商锁定",
+      "card1Body": "切换提供商意味着重写客户端、培训团队、重新验证输出。迁移成本让你留在错误的厂商。",
+      "card2Title": "成本失控",
+      "card2Body": "每个团队各自持钥、模型开销不透明、账单突然超额。缺乏按密钥的预算，财务无法归因或封顶。",
+      "card3Title": "运维复杂",
+      "card3Body": "五个端点、五套速率限制、五个仪表盘。故障响应比修复本身耗时。"
+    },
+    "solution": {
+      "title": "TokenVis 如何融入",
+      "card1Title": "即插即用",
+      "card1Body": "将现有的 OpenAI 或 Anthropic 客户端指向网关即可，只改一个 URL。",
+      "card2Title": "按密钥预算",
+      "card2Body": "为每个团队签发独立的 API 密钥，配套速率限制和月度预算。充值、扣费、审计一站完成。",
+      "card3Title": "统一审计",
+      "card3Body": "每个请求、每次上游尝试、每次降级决策，调试与归因都在同一处。"
+    },
+    "architecture": {
+      "title": "请求是如何路由的",
+      "client": "你的应用",
+      "gateway": "TokenVis",
+      "providers": "上游 LLMs"
+    },
+    "benefits": {
+      "title": "你能得到",
+      "benefit1Title": "统一 API",
+      "benefit1Body": "OpenAI 与 Anthropic 共用一个端点。新增提供商无需改动代码。",
+      "benefit2Title": "智能路由",
+      "benefit2Body": "按模型降级、加权通道路由，上游波动时请求依然稳定。",
+      "benefit3Title": "成本可控",
+      "benefit3Body": "按密钥速率限制、月度预算、可充值余额。财务可以在失控前封顶。",
+      "benefit4Title": "审计留痕",
+      "benefit4Body": "每次请求都记录完整路由链，降级历史一并可见。",
+      "benefit5Title": "多租户",
+      "benefit5Body": "组织、成员角色、邀请机制。一个平台，多个隔离租户。",
+      "benefit6Title": "即插即用",
+      "benefit6Body": "与 OpenAI / Anthropic 同样的协议， SSE 流式开箱即即用。"
+    }
+  },
+  "features": {
+    "hero": {
+      "title": "开箱即用",
+      "subtitle": "Community 版包含全部功能，没有 upsell、没有模块门控、没有意外付费墙。"
+    },
+    "routing": {
+      "title": "路由与降级",
+      "body": "上游波动时，请求依然稳定。",
+      "sub1": "模型降级 — 在 5xx / 429 / 连接错误时自动切换到备用模型",
+      "sub2": "加权通道路由 — 跨多个提供商账户的优先级与负载分配",
+      "sub3": "能力感知路由 — vision / tools 探测自动选择合适模型"
+    },
+    "cost": {
+      "title": "成本控制",
+      "body": "封顶开销、归因开销，告别意外账单。",
+      "sub1": "按密钥速率限制 (RPM)",
+      "sub2": "按月预算（美元）",
+      "sub3": "可充值余额账户",
+      "sub4": "定价策略用于成本核算"
+    },
+    "observability": {
+      "title": "可观测性",
+      "body": "每个请求、每次降级、每笔开销尽收眼底。",
+      "sub1": "审计日志记录完整路由链",
+      "sub2": "用量指标 — 今日 / 本月 / 成本 / token / 延迟",
+      "sub3": "实时请求流",
+      "sub4": "按密钥成本归因"
+    },
+    "multitenancy": {
+      "title": "多租户",
+      "body": "一个平台，多个隔离租户。",
+      "sub1": "组织 — 隔离的租户边界",
+      "sub2": "成员角色 — owner / admin / viewer",
+      "sub3": "邮件邀请与 token 化 URL",
+      "sub4": "平台管理员隔离"
+    },
+    "compatibility": {
+      "title": "API 兼容性",
+      "body": "你已经在用的协议。",
+      "sub1": "OpenAI 兼容 /v1/chat/completions",
+      "sub2": "Anthropic 兼容 /v1/messages",
+      "sub3": "替换 baseURL 即可，无需改动 SDK",
+      "sub4": "SSE 流式开箱即用"
+    }
+  },
+  "pricing": {
+    "hero": {
+      "title": "价格",
+      "subtitle": "自托管永久免费，托管与企业版在路上。"
+    },
+    "community": {
+      "name": "Community",
+      "price": "¥0",
+      "period": "永久",
+      "tagline": "自托管，功能完整。",
+      "cta": "在 GitHub 上查看",
+      "license": "AGPLv3",
+      "deployment": "自托管",
+      "support": "GitHub issues"
+    },
+    "cloud": {
+      "name": "Cloud",
+      "price": "等待名单",
+      "period": "",
+      "tagline": "托管 SaaS — 即将上线。",
+      "cta": "加入等待名单",
+      "license": "专有",
+      "deployment": "由我方托管",
+      "support": "邮件"
+    },
+    "enterprise": {
+      "name": "Enterprise",
+      "price": "定制",
+      "period": "",
+      "tagline": "商业授权 + SLA。",
+      "cta": "联系销售",
+      "license": "商业",
+      "deployment": "自托管或本地部署",
+      "support": "专属客户经理"
+    },
+    "matrix": {
+      "title": "功能对比",
+      "groups": "功能组",
+      "groupRouting": "路由与降级",
+      "groupCost": "成本控制",
+      "groupObservability": "可观测性",
+      "groupMultitenancy": "多租户",
+      "groupCompatibility": "API 兼容性",
+      "sso": "SSO / SAML",
+      "customSla": "定制 SLA",
+      "auditRetention": "审计保留",
+      "audit30": "30 天",
+      "audit90": "90 天",
+      "auditCustom": "定制"
+    },
+    "faq": {
+      "title": "常见问题",
+      "q1": "我可以基于 AGPLv3 自托管吗？",
+      "a1": "可以。Community 版本基于 AGPLv3，在你自己的基础设施上自托管完全免费。如果你对外分发修改版本，也需要保持 AGPLv3。",
+      "q2": "等待名单是什么意思？",
+      "a2": "托管 Cloud 已在路线图上。加入等待名单可获得早期访问权和上线反馈渠道，目前无需付费。",
+      "q3": "Enterprise 如何定价？",
+      "a3": "Enterprise 价格基于部署规模、支持等级与合规要求。联系销售后我们会在两个工作日内反馈报价。",
+      "q4": "付费版本有免费试用吗？",
+      "a4": "Cloud 尚未正式上线。Enterprise 合作包含按你的集成范围定价的付费试点。Community 版是长期免费的版本。"
+    }
   }
 }

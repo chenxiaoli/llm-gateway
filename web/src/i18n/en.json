@@ -1190,5 +1190,170 @@
     "footer": {
       "brand": "TokenVis"
     }
+  },
+  "marketing": {
+    "nav": {
+      "product": "Product",
+      "features": "Features",
+      "pricing": "Pricing",
+      "docs": "Docs",
+      "signIn": "Sign in",
+      "dashboard": "Dashboard"
+    },
+    "footer": {
+      "tagline": "TokenVis — unified LLM gateway for OpenAI and Anthropic."
+    }
+  },
+  "product": {
+    "hero": {
+      "title": "One gateway. Every LLM provider.",
+      "subtitle": "TokenVis unifies OpenAI and Anthropic behind a single endpoint. Swap providers, manage keys, control costs, and observe every request — without touching application code."
+    },
+    "problem": {
+      "title": "Why teams adopt a gateway",
+      "card1Title": "Provider lock-in",
+      "card1Body": "Switching providers means rewriting clients, retraining teams, and re-validating output. The cost of moving keeps you on the wrong vendor.",
+      "card2Title": "Cost sprawl",
+      "card2Body": "Per-team API keys, hidden per-model spend, and surprise overage bills. Without per-key budgets, finance has no way to attribute or cap cost.",
+      "card3Title": "Operational complexity",
+      "card3Body": "Five endpoints, five sets of rate limits, five dashboards to check when something breaks. Incident response takes longer than the fix itself."
+    },
+    "solution": {
+      "title": "How TokenVis fits in",
+      "card1Title": "Drop-in replacement",
+      "card1Body": "Point your existing OpenAI or Anthropic client at the gateway. Change one URL. The rest of your stack stays untouched.",
+      "card2Title": "Per-key budgets",
+      "card2Body": "Issue each team its own API key with its own rate limit and monthly budget. Recharge, deduct, audit — all from one place.",
+      "card3Title": "One audit trail",
+      "card3Body": "Every request, every upstream attempt, every fallback decision. One place to debug, attribute cost, and prove compliance."
+    },
+    "architecture": {
+      "title": "How a request gets routed",
+      "client": "Your app",
+      "gateway": "TokenVis",
+      "providers": "Upstream LLMs"
+    },
+    "benefits": {
+      "title": "What you get",
+      "benefit1Title": "Unified API",
+      "benefit1Body": "OpenAI and Anthropic behind one endpoint. Add more providers without code changes.",
+      "benefit2Title": "Smart routing",
+      "benefit2Body": "Per-model failover and weighted channel routing keep requests flowing when upstreams wobble.",
+      "benefit3Title": "Cost control",
+      "benefit3Body": "Per-key rate limits, monthly budgets, and rechargeable balances. Finance can cap spend before it caps you.",
+      "benefit4Title": "Audit trail",
+      "benefit4Body": "Every request logged with the full routing chain. Fallback history included.",
+      "benefit5Title": "Multi-tenant",
+      "benefit5Body": "Organizations with member roles and invitations. One platform, many isolated tenants.",
+      "benefit6Title": "Drop-in",
+      "benefit6Body": "Same wire protocols as OpenAI and Anthropic. Streaming SSE works out of the box."
+    }
+  },
+  "features": {
+    "hero": {
+      "title": "Everything in the box",
+      "subtitle": "Every feature ships in the Community edition. No upsells, no module gating, no surprise paywalls."
+    },
+    "routing": {
+      "title": "Routing & failover",
+      "body": "Keep requests flowing when individual providers hiccup.",
+      "sub1": "Model fallback — auto-failover to alternate models on 5xx / 429 / connection error",
+      "sub2": "Weighted channel routing — priority + load distribution across multiple provider accounts",
+      "sub3": "Capability-aware routing — vision / tools introspection picks the right model"
+    },
+    "cost": {
+      "title": "Cost control",
+      "body": "Cap spend, attribute it, and stop surprise bills.",
+      "sub1": "Per-key rate limits (RPM)",
+      "sub2": "Monthly budgets in dollars",
+      "sub3": "Rechargeable balance accounts",
+      "sub4": "Pricing policies for cost calculation"
+    },
+    "observability": {
+      "title": "Observability",
+      "body": "See every request, every fallback, every cost.",
+      "sub1": "Audit logs with the full routing chain",
+      "sub2": "Usage metrics — today / month / cost / tokens / latency",
+      "sub3": "Real-time recent requests feed",
+      "sub4": "Per-key cost attribution"
+    },
+    "multitenancy": {
+      "title": "Multi-tenancy",
+      "body": "One platform, many isolated tenants.",
+      "sub1": "Organizations — isolated tenant boundaries",
+      "sub2": "Member roles — owner / admin / viewer",
+      "sub3": "Email invitations with tokenized URLs",
+      "sub4": "Platform admin separation"
+    },
+    "compatibility": {
+      "title": "API compatibility",
+      "body": "The wire protocols you already use.",
+      "sub1": "OpenAI-compatible /v1/chat/completions",
+      "sub2": "Anthropic-compatible /v1/messages",
+      "sub3": "Drop-in baseURL swap — no SDK changes",
+      "sub4": "Streaming SSE out of the box"
+    }
+  },
+  "pricing": {
+    "hero": {
+      "title": "Pricing",
+      "subtitle": "Self-host for free. Hosted and Enterprise are coming."
+    },
+    "community": {
+      "name": "Community",
+      "price": "$0",
+      "period": "forever",
+      "tagline": "Self-hosted, full functionality.",
+      "cta": "View on GitHub",
+      "license": "AGPLv3",
+      "deployment": "Self-host",
+      "support": "GitHub issues"
+    },
+    "cloud": {
+      "name": "Cloud",
+      "price": "Waitlist",
+      "period": "",
+      "tagline": "Hosted SaaS — coming soon.",
+      "cta": "Join waitlist",
+      "license": "Proprietary",
+      "deployment": "Hosted by us",
+      "support": "Email"
+    },
+    "enterprise": {
+      "name": "Enterprise",
+      "price": "Custom",
+      "period": "",
+      "tagline": "Commercial license + SLA.",
+      "cta": "Contact sales",
+      "license": "Commercial",
+      "deployment": "Self-host or on-prem",
+      "support": "Dedicated CSM"
+    },
+    "matrix": {
+      "title": "Feature comparison",
+      "groups": "Feature groups",
+      "groupRouting": "Routing & failover",
+      "groupCost": "Cost control",
+      "groupObservability": "Observability",
+      "groupMultitenancy": "Multi-tenancy",
+      "groupCompatibility": "API compatibility",
+      "sso": "SSO / SAML",
+      "customSla": "Custom SLA",
+      "auditRetention": "Audit retention",
+      "audit30": "30 days",
+      "audit90": "90 days",
+      "auditCustom": "Custom"
+    },
+    "faq": {
+      "title": "Frequently asked questions",
+      "q1": "Can I self-host under AGPLv3?",
+      "a1": "Yes. The Community edition is AGPLv3. Self-host it on your own infrastructure with no fees. Modifications you distribute must also be AGPLv3.",
+      "q2": "What does the waitlist mean?",
+      "a2": "Hosted Cloud is on our roadmap. Joining the waitlist gets you early access and input on the rollout. No payment is required today.",
+      "q3": "How is Enterprise priced?",
+      "a3": "Enterprise pricing is based on deployment size, support tier, and compliance requirements. Contact sales and we'll come back with a quote within two business days.",
+      "q4": "Do you offer a free trial of paid tiers?",
+      "a4": "Cloud is not yet generally available. Enterprise engagements include a paid pilot scoped to your integration. The Community edition is the long-term free tier."
+    }
   }
 }
