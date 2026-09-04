@@ -24,6 +24,9 @@ This revision removes the false SaaS claims and repositions self-hosting as the 
 | Scope | **All three pages** (Pricing + Product + Features) | User chose "三页全部调整" |
 | Sales contact | **mailto with placeholder** `sales@tokenvis.local` | User chose "先占位后替换"; flagged as launch-blocker below |
 | What differentiates tiers | **Support level only** — features identical across tiers | Honest: no code-enforced feature gating exists in v1.x |
+| Brand | **Stays TokenVis** — no rename | User: "暂不改名". The tokenrouter copy doc (tokenrouter.gottao.com / 近道咨询 Gottao) is a *content source only*; rename deferred |
+| tokenrouter copy integration | **Merged into this revision, executed once** | User chose "合并成一次做" — avoids editing the same i18n strings twice |
+| Product problem/solution structure | **5 pain points from the copy, 1:1 solution mapping** (replaces current 3+3 cards) | User chose "按文案 5 痛点重排": 密钥散落 / 协议不统一 / 成本黑盒 / 限流稳定性 / 审计缺失 |
 
 ## Pricing page (largest change)
 
@@ -94,14 +97,15 @@ The waitlist question is deleted with the Cloud tier.
 
 ## Product page (medium change)
 
-- **Hero subtitle** — append one sentence:
-  - zh: ……无需修改应用代码。**docker 实例自部署 —— 没有 SaaS，数据不离开你的基础设施。**
-  - en: …without touching application code. **Self-hosted as a docker instance — no SaaS, your data never leaves your infrastructure.**
+- **Hero subtitle** — reworded to the copy's positioning line, with the self-hosting sentence appended:
+  - zh: 把 OpenAI、Anthropic 等多家供应商的 API 收敛到一个端点，统一管密钥、限流、计费与审计 —— 你的应用代码只和一个接口打交道。**docker 实例自部署 —— 没有 SaaS，数据不离开你的基础设施。**
+  - en: Converge OpenAI, Anthropic, and other providers behind one endpoint — unified keys, rate limits, billing, and audit, so your code talks to a single API. **Self-hosted as a docker instance — no SaaS, your data never leaves your infrastructure.**
+- **Problem/solution cards** — restructured per the copy: **5 problem cards** (密钥散落、风险失控 / 协议不统一，换模型要改代码 / 成本黑盒 / 限流与稳定性单点依赖 / 审计缺失) with **5 solution cards in matching order** (密钥与限流托管 / 统一端点 + 协议翻译 / 用量监控 / 负载均衡与兜底 / 全量审计日志). Grid becomes `md:grid-cols-2 lg:grid-cols-3` for 5 cards. Copy source: the tokenrouter doc's 客户在踩的坑 + 核心能力 sections.
 - **Architecture section** — keep the existing client → gateway → providers flow; add a **deployment topology** row beneath it:
   - Label: 部署拓扑 / Deployment topology
   - Three role chips (from the real single image): `gateway`（API :8080）/ `usage-worker`（用量统计）/ `audit-worker`（审计落库）, plus an external-dependency chip: Postgres（外部）
   - Annotation line: 单镜像三角色，全部运行在你的 docker 里。/ One image, three roles — all running in your own docker.
-- Problem/solution/benefits sections unchanged (already accurate).
+- Benefits section unchanged (already covers the copy's 价值 points: 统一 API、智能路由、成本可控、审计留痕、多租户、即插即用).
 
 ## Features page (smallest change)
 
@@ -120,7 +124,8 @@ The waitlist question is deleted with the Cloud tier.
 | `pricing.deploy.*` | **New** — title, caption, 3 role labels, postgres label for the quick-deploy block |
 | `pricing.matrix.*` | Rows replaced with the 8 support-level rows above; group/sso/customSla/audit* keys deleted |
 | `pricing.faq.*` | q1–q4 rewritten per above |
-| `product.hero.subtitle` | Appended self-hosting sentence |
+| `product.hero.subtitle` | Reworded to the copy's positioning line + self-hosting sentence |
+| `product.problem.card1-5*` / `product.solution.card1-5*` | **Replaced** — 5 problem cards + 5 solution cards from the tokenrouter copy (old 3+3 card keys deleted) |
 | `product.architecture.*` | Add topology label + 3 role labels + postgres label + annotation |
 | `features.hero.subtitle` | Replaced per above |
 
@@ -131,12 +136,14 @@ The waitlist question is deleted with the Cloud tier.
 ## Testing
 
 - `Pricing.test.tsx` — rewrite: 3 tier cards (Team replaces Cloud; Team shows 起步价/from-price), 3 CTAs (GitHub + 2 mailto), deploy block renders 3 role labels, matrix has the 8 support rows with correct ✓/—/text cells, FAQ has the 4 new questions.
-- `Product.test.tsx` — add: deployment topology renders `gateway` / `usage-worker` / `audit-worker` role chips + Postgres label.
+- `Product.test.tsx` — add: deployment topology renders `gateway` / `usage-worker` / `audit-worker` role chips + Postgres label; rewrite the problem/solution tests for 5 cards each (new titles); update the hero subtitle assertion to the reworded copy.
 - `Features.test.tsx` — update hero subtitle assertion; 5 section tests unchanged.
 - `MarketingLayout` tests unchanged.
 - Full suite + `npm run build` must pass.
 
 ## Out of scope
+
+- Brand rename to tokenrouter (user: "暂不改名" — the tokenrouter copy doc informs wording only; site/company references in it, e.g. tokenrouter.gottao.com / 近道咨询 Gottao, are NOT added to the pages).
 
 - Nav label changes ("价格/Pricing" stays — three priced tiers still make it a pricing page).
 - Any real billing, contact form, or waitlist backend.
