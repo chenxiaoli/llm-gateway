@@ -1266,7 +1266,7 @@
   "features": {
     "hero": {
       "title": "开箱即用",
-      "subtitle": "Community 版包含全部功能，没有 upsell、没有模块门控、没有意外付费墙。"
+      "subtitle": "全部功能，每个版本都全量包含 —— 版本之间只有支持等级不同。"
     },
     "routing": {
       "title": "路由与降级",

@@ -25,7 +25,9 @@ describe('Features page', () => {
       { route: '/features' },
     );
     expect(screen.getByRole('heading', { level: 1, name: 'Everything in the box' })).toBeInTheDocument();
-    expect(screen.getByText(/No upsells/)).toBeInTheDocument();
+    expect(
+      screen.getByText('Every feature, in every edition — tiers differ only in support level.'),
+    ).toBeInTheDocument();
   });
 
   it('renders all 5 feature section headings', () => {

@@ -1266,7 +1266,7 @@
   "features": {
     "hero": {
       "title": "Everything in the box",
-      "subtitle": "Every feature ships in the Community edition. No upsells, no module gating, no surprise paywalls."
+      "subtitle": "Every feature, in every edition — tiers differ only in support level."
     },
     "routing": {
       "title": "Routing & failover",
