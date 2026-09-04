@@ -3,8 +3,12 @@ import { useAuthStore, useAuthBootstrap } from './stores/authStore';
 import { getToken } from './api/client';
 import { LoadingSpinner } from './components/ui/LoadingSpinner';
 import Layout from './components/Layout';
+import MarketingLayout from './components/MarketingLayout';
 import Home from './pages/Home';
 import Login from './pages/Login';
+import Product from './pages/Product';
+import Features from './pages/Features';
+import Pricing from './pages/Pricing';
 import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
 import Account from './pages/Account';
@@ -56,7 +60,12 @@ function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route path="/" element={<Home />} />
+        <Route element={<MarketingLayout />}>
+          <Route path="/" element={<Home />} />
+          <Route path="/product" element={<Product />} />
+          <Route path="/features" element={<Features />} />
+          <Route path="/pricing" element={<Pricing />} />
+        </Route>
         <Route path="/docs" element={<DocsLayout />}>
           <Route
             index
