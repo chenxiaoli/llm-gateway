@@ -1259,7 +1259,7 @@
       "body": "Keep requests flowing when individual providers hiccup.",
       "sub1": "Model fallback — auto-failover to alternate models on 5xx / 429 / connection error",
       "sub2": "Weighted channel routing — priority + load distribution across multiple provider accounts",
-      "sub3": "Capability-aware routing — vision / tools introspection picks the right model"
+      "sub3": "Model fallback chains — multi-model retry on errors before failing the request"
     },
     "cost": {
       "title": "Cost control",

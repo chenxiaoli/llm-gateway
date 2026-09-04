@@ -1246,7 +1246,7 @@
       "benefit5Title": "多租户",
       "benefit5Body": "组织、成员角色、邀请机制。一个平台，多个隔离租户。",
       "benefit6Title": "即插即用",
-      "benefit6Body": "与 OpenAI / Anthropic 同样的协议， SSE 流式开箱即即用。"
+      "benefit6Body": "与 OpenAI / Anthropic 同样的协议，SSE 流式开箱即用。"
     }
   },
   "features": {
@@ -1259,7 +1259,7 @@
       "body": "上游波动时，请求依然稳定。",
       "sub1": "模型降级 — 在 5xx / 429 / 连接错误时自动切换到备用模型",
       "sub2": "加权通道路由 — 跨多个提供商账户的优先级与负载分配",
-      "sub3": "能力感知路由 — vision / tools 探测自动选择合适模型"
+      "sub3": "模型降级链 — 失败前自动尝试备用模型"
     },
     "cost": {
       "title": "成本控制",
