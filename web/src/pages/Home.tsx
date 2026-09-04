@@ -4,6 +4,7 @@ import { ArrowRight, Terminal, Zap, Shield, BarChart3, ChevronRight, Layers } fr
 import { useTranslation } from 'react-i18next';
 import { Button } from '../components/ui/Button';
 import { getToken } from '../api/client';
+import { useSettings } from '../hooks/useSettings';
 
 type Protocol = 'openai' | 'anthropic';
 
@@ -47,6 +48,8 @@ export default function Home() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [activeProtocol, setActiveProtocol] = useState<Protocol>('openai');
+  const { data: settings } = useSettings();
+  const serverHost = settings?.server_host || 'http://localhost:8080';
 
   const steps = [
     {
@@ -182,7 +185,7 @@ export default function Home() {
                   {codeExamples[activeProtocol].curl.map((block, i) => (
                     <div key={i}>
                       {block.prompt && <span className="text-primary mr-2 select-none">{block.prompt}</span>}
-                      <span>{block.lines[0].replace('curl -X POST /', 'curl -X POST http://localhost:8080/')}</span>
+                      <span>{block.lines[0].replace('curl -X POST /', `curl -X POST ${serverHost}/`)}</span>
                       {block.lines.slice(1).map((line, j) => (
                         <div key={j}>{line}</div>
                       ))}
