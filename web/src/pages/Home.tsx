@@ -1,14 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import {
-  ArrowRight, Terminal, Zap, Shield, BarChart3,
-  Sun, Moon, ChevronRight, Layers,
-} from 'lucide-react';
+import { ArrowRight, Terminal, Zap, Shield, BarChart3, ChevronRight, Layers } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../components/ui/Button';
-import { apiClient, getToken } from '../api/client';
-import { useTheme } from '../hooks/useTheme';
-import { useSettings } from '../hooks/useSettings';
+import { getToken } from '../api/client';
 
 type Protocol = 'openai' | 'anthropic';
 
@@ -49,20 +44,9 @@ const message = await client.messages.create({
 };
 
 export default function Home() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const navigate = useNavigate();
-  const [version, setVersion] = useState('');
   const [activeProtocol, setActiveProtocol] = useState<Protocol>('openai');
-  const { theme, toggleTheme } = useTheme();
-  const { data: settings } = useSettings();
-
-  const toggleLanguage = () => {
-    const next = i18n.language === 'zh' ? 'en' : 'zh';
-    i18n.changeLanguage(next);
-    localStorage.setItem('i18n-language', next);
-  };
-
-  const serverHost = settings?.server_host || 'http://localhost:8080';
 
   const steps = [
     {
@@ -82,54 +66,10 @@ export default function Home() {
     },
   ];
 
-  useEffect(() => {
-    apiClient.get<{ version: string }>('/version').then((r) => setVersion(r.data.version));
-  }, []);
-
   return (
-    <div className="min-h-screen bg-base-200 relative">
-      {/* Nav */}
-      <header className="fixed top-0 inset-x-0 z-50 border-b border-base-300/40 bg-base-200/80 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto h-14 flex items-center justify-between px-6">
-          <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-lg bg-primary flex items-center justify-center text-primary-content font-bold text-sm">TV</div>
-            <span className="font-semibold text-lg">{t('home.brand')}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              className="btn btn-ghost btn-sm"
-              onClick={() => navigate('/docs')}
-            >
-              {t('home.docs')}
-            </button>
-            <button
-              className="btn btn-ghost btn-sm btn-circle"
-              onClick={toggleLanguage}
-              aria-label="Toggle language"
-              title={i18n.language === 'zh' ? 'Switch to English' : '切换到中文'}
-            >
-              {i18n.language === 'zh' ? 'EN' : '中'}
-            </button>
-            <button
-              className="btn btn-ghost btn-sm btn-circle"
-              onClick={toggleTheme}
-              aria-label="Toggle theme"
-            >
-              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => navigate(getToken() ? '/console/dashboard' : '/console/login')}
-            >
-              {t('home.dashboard')}
-            </Button>
-          </div>
-        </div>
-      </header>
-
+    <>
       {/* Hero */}
-      <section className="pt-32 pb-20 px-6">
+      <section className="pt-16 pb-20 px-6">
         <div className="max-w-6xl mx-auto">
           <div className="max-w-2xl">
             <h1 className="text-5xl sm:text-6xl font-bold tracking-tight leading-[1.1] mb-6">
@@ -242,7 +182,7 @@ export default function Home() {
                   {codeExamples[activeProtocol].curl.map((block, i) => (
                     <div key={i}>
                       {block.prompt && <span className="text-primary mr-2 select-none">{block.prompt}</span>}
-                      <span>{block.lines[0].replace('curl -X POST /', `curl -X POST ${serverHost}/`)}</span>
+                      <span>{block.lines[0].replace('curl -X POST /', 'curl -X POST http://localhost:8080/')}</span>
                       {block.lines.slice(1).map((line, j) => (
                         <div key={j}>{line}</div>
                       ))}
@@ -294,15 +234,6 @@ export default function Home() {
           </div>
         </div>
       </section>
-
-      {/* Footer */}
-      <footer className="border-t border-base-300/40 py-8 px-6">
-        <div className="max-w-6xl mx-auto flex items-center justify-start">
-          <span className="text-sm text-base-content/40 font-mono">
-            {t('home.footer.brand')}{version ? ` ${version}` : ''}
-          </span>
-        </div>
-      </footer>
-    </div>
+    </>
   );
 }
