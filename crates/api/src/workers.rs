@@ -41,8 +41,11 @@ pub fn parse_usage(bytes: &[u8], stream: bool, proto: Protocol) -> (Option<i64>,
                     .and_then(|u| u.get("input_tokens_details"))
                     .and_then(|d| d.get("cached_tokens"))
                     .and_then(|t| t.as_i64());
-                // Responses API input_tokens includes cached tokens; store non-cache input only
-                let input = input_total.unwrap_or(0) - cached.unwrap_or(0);
+                // Responses API input_tokens includes cached tokens; store non-cache input only.
+                // Goes through u64: signed saturating_sub is miscompiled by the pinned
+                // toolchain (rustc 1.95.0 returns negative results), unsigned is correct.
+                let input = (input_total.unwrap_or(0).max(0) as u64)
+                    .saturating_sub(cached.unwrap_or(0).max(0) as u64) as i64;
                 (Some(input), output, cached, None)
             }
         }
@@ -69,6 +72,7 @@ pub fn parse_usage(bytes: &[u8], stream: bool, proto: Protocol) -> (Option<i64>,
         }
         if let Some(json_str) = last_usage {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(json_str) {
+                // Responses API streams nest usage under response.usage in terminal events
                 let usage = v
                     .get("usage")
                     .or_else(|| v.get("response").and_then(|r| r.get("usage")));
@@ -276,5 +280,13 @@ data: {"type":"response.completed","response":{"id":"resp_1","usage":{"input_tok
         let (input, output, _, _) = parse_usage(body, false, Protocol::OpenaiResponses);
         assert_eq!(input, Some(0));
         assert_eq!(output, None);
+    }
+
+    #[test]
+    fn parse_usage_responses_cached_exceeding_input_saturates() {
+        let body = br#"{"usage":{"input_tokens":10,"output_tokens":5,"input_tokens_details":{"cached_tokens":50}}}"#;
+        let (input, _, cache_read, _) = parse_usage(body, false, Protocol::OpenaiResponses);
+        assert_eq!(input, Some(0));
+        assert_eq!(cache_read, Some(50));
     }
 }
