@@ -1,3 +1,4 @@
+import { protocolBadgeVariant } from '../lib/protocol';
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Wallet, X, DollarSign, MessageSquare, Zap } from 'lucide-react';
@@ -429,7 +430,7 @@ function UsageDrawer({ userId, onClose }: { userId: string | null; onClose: () =
                       {new Date(item.created_at).toLocaleString()}
                     </td>
                     <td className="font-mono text-xs font-medium">{item.model_name}</td>
-                    <td><Badge variant={item.protocol === 'openai' ? 'blue' : 'purple'}>{item.protocol}</Badge></td>
+                    <td><Badge variant={protocolBadgeVariant(item.protocol)}>{item.protocol}</Badge></td>
                     <td className="font-mono text-xs text-right text-base-content/55">{(item.input_tokens ?? 0).toLocaleString()}</td>
                     <td className="font-mono text-xs text-right text-base-content/55">{(item.output_tokens ?? 0).toLocaleString()}</td>
                     <td className="font-mono text-xs text-right">{formatCurrency(item.cost, symbol, 6)}</td>

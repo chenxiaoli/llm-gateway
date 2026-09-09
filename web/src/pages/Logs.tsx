@@ -1,3 +1,4 @@
+import { protocolBadgeVariant } from '../lib/protocol';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { motion } from 'framer-motion';
@@ -261,7 +262,7 @@ export default function Logs() {
                         <span className="px-1.5 py-0.5 rounded bg-base-200/80 text-base-content/70 font-medium">{log.key_id.slice(0, 8)}…</span>
                       </td>
                       <td>
-                        <Badge variant={log.protocol === 'openai' ? 'blue' : 'purple'}>
+                        <Badge variant={protocolBadgeVariant(log.protocol)}>
                           {log.protocol}
                         </Badge>
                       </td>
@@ -392,7 +393,7 @@ export default function Logs() {
                 </div>
                 <div className="rounded-lg bg-base-200/60 p-3">
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-base-content/40 mb-1">{t('logs.detail.protocol')}</div>
-                  <Badge variant={selectedLog.protocol === 'openai' ? 'blue' : 'purple'}>
+                  <Badge variant={protocolBadgeVariant(selectedLog.protocol)}>
                     {selectedLog.protocol}
                   </Badge>
                 </div>

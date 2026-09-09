@@ -1,3 +1,4 @@
+import { protocolBadgeVariant } from '../lib/protocol';
 import { useState } from 'react';
 import { MessageSquare, DollarSign, Zap, TrendingUp, Activity, Clock, ArrowRight, Wallet, AlertTriangle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -335,7 +336,7 @@ export default function Dashboard() {
                         {new Date(log.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                       </td>
                       <td className="font-mono text-sm font-medium">{log.model_name}</td>
-                      <td><Badge variant={log.protocol === 'openai' ? 'blue' : 'purple'}>{log.protocol}</Badge></td>
+                      <td><Badge variant={protocolBadgeVariant(log.protocol)}>{log.protocol}</Badge></td>
                       <td><Badge variant={log.status_code < 400 ? 'green' : log.status_code < 500 ? 'amber' : 'red'}>{log.status_code}</Badge></td>
                       <td className="font-mono text-sm text-base-content/55">
                         {log.input_tokens ?? 0} + {log.output_tokens ?? 0}

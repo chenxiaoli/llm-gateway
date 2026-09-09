@@ -1,3 +1,5 @@
+import type { ProtocolName } from '../lib/protocol';
+
 export interface ApiKey {
   id: string;
   name: string;
@@ -109,7 +111,7 @@ export interface UsageRecord {
   model_name: string;
   provider_id: string;
   channel_id: string | null;
-  protocol: 'openai' | 'anthropic';
+  protocol: ProtocolName;
   input_tokens: number | null;
   output_tokens: number | null;
   cache_read_tokens: number | null;
@@ -177,7 +179,7 @@ export interface AuditLogSummary {
   provider_id: string;
   channel_id: string | null;
   channel_name: string | null;
-  protocol: 'openai' | 'anthropic';
+  protocol: ProtocolName;
   stream: boolean;
   status_code: number;
   latency_ms: number;
