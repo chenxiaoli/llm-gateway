@@ -73,6 +73,7 @@ async fn run_audit_worker(
 
         let proto = match event.protocol.as_str() {
             "anthropic" => Protocol::Anthropic,
+            "openai_responses" => Protocol::OpenaiResponses,
             _ => Protocol::Openai,
         };
 

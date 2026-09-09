@@ -34,6 +34,17 @@ pub fn parse_usage(bytes: &[u8], stream: bool, proto: Protocol) -> (Option<i64>,
                     .and_then(|t| t.as_i64());
                 (input, output, cache_read, cache_creation)
             }
+            Protocol::OpenaiResponses => {
+                let input_total = usage.and_then(|u| u.get("input_tokens")).and_then(|t| t.as_i64());
+                let output = usage.and_then(|u| u.get("output_tokens")).and_then(|t| t.as_i64());
+                let cached = usage
+                    .and_then(|u| u.get("input_tokens_details"))
+                    .and_then(|d| d.get("cached_tokens"))
+                    .and_then(|t| t.as_i64());
+                // Responses API input_tokens includes cached tokens; store non-cache input only
+                let input = input_total.unwrap_or(0) - cached.unwrap_or(0);
+                (Some(input), output, cached, None)
+            }
         }
     };
 
@@ -58,7 +69,10 @@ pub fn parse_usage(bytes: &[u8], stream: bool, proto: Protocol) -> (Option<i64>,
         }
         if let Some(json_str) = last_usage {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(json_str) {
-                return parse_value(v.get("usage"));
+                let usage = v
+                    .get("usage")
+                    .or_else(|| v.get("response").and_then(|r| r.get("usage")));
+                return parse_value(usage);
             }
         }
         (None, None, None, None)
@@ -213,4 +227,54 @@ fn weighted_from_context_tiered(
         + cache_read as f64 * w_cr
         + cache_creation as f64 * w_cc
     ).round() as i64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_usage_responses_non_stream() {
+        let body = br#"{"id":"resp_1","usage":{"input_tokens":100,"output_tokens":50,"input_tokens_details":{"cached_tokens":20},"output_tokens_details":{"reasoning_tokens":10}}}"#;
+        let (input, output, cache_read, cache_creation) =
+            parse_usage(body, false, Protocol::OpenaiResponses);
+        assert_eq!(input, Some(80));
+        assert_eq!(output, Some(50));
+        assert_eq!(cache_read, Some(20));
+        assert_eq!(cache_creation, None);
+    }
+
+    #[test]
+    fn parse_usage_responses_stream_nested_usage() {
+        let body = br#"event: response.created
+data: {"type":"response.created","response":{"id":"resp_1"}}
+
+event: response.completed
+data: {"type":"response.completed","response":{"id":"resp_1","usage":{"input_tokens":100,"output_tokens":50,"input_tokens_details":{"cached_tokens":20}}}}
+
+"#;
+        let (input, output, cache_read, _) = parse_usage(body, true, Protocol::OpenaiResponses);
+        assert_eq!(input, Some(80));
+        assert_eq!(output, Some(50));
+        assert_eq!(cache_read, Some(20));
+    }
+
+    #[test]
+    fn parse_usage_responses_stream_top_level_usage() {
+        let body = br#"data: {"type":"response.completed","usage":{"input_tokens":30,"output_tokens":10,"input_tokens_details":{"cached_tokens":0}}}
+
+"#;
+        let (input, output, cache_read, _) = parse_usage(body, true, Protocol::OpenaiResponses);
+        assert_eq!(input, Some(30));
+        assert_eq!(output, Some(10));
+        assert_eq!(cache_read, Some(0));
+    }
+
+    #[test]
+    fn parse_usage_responses_missing_usage() {
+        let body = br#"{"id":"resp_1"}"#;
+        let (input, output, _, _) = parse_usage(body, false, Protocol::OpenaiResponses);
+        assert_eq!(input, Some(0));
+        assert_eq!(output, None);
+    }
 }

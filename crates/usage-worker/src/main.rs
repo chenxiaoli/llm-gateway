@@ -76,6 +76,7 @@ async fn run_usage_worker(storage: Arc<dyn Storage>, nats: Arc<llm_gateway_nats_
             channel_id: event.channel_id,
             protocol: match event.protocol.as_str() {
                 "anthropic" => Protocol::Anthropic,
+                "openai_responses" => Protocol::OpenaiResponses,
                 _ => Protocol::Openai,
             },
             input_tokens: event.input_tokens,

@@ -543,6 +543,17 @@ pub struct UsageRecord {
 pub enum Protocol {
     Openai,
     Anthropic,
+    OpenaiResponses,
+}
+
+impl Protocol {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Protocol::Openai => "openai",
+            Protocol::Anthropic => "anthropic",
+            Protocol::OpenaiResponses => "openai_responses",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1091,4 +1102,25 @@ pub struct NatsConfig {
     pub url: String,
     #[serde(default)]
     pub token: Option<String>,
+}
+
+#[cfg(test)]
+mod protocol_tests {
+    use super::Protocol;
+
+    #[test]
+    fn openai_responses_serde_roundtrip() {
+        let p = Protocol::OpenaiResponses;
+        let s = serde_json::to_value(&p).unwrap();
+        assert_eq!(s, serde_json::json!("openai_responses"));
+        let back: Protocol = serde_json::from_value(s).unwrap();
+        assert_eq!(back, p);
+    }
+
+    #[test]
+    fn protocol_as_str() {
+        assert_eq!(Protocol::Openai.as_str(), "openai");
+        assert_eq!(Protocol::Anthropic.as_str(), "anthropic");
+        assert_eq!(Protocol::OpenaiResponses.as_str(), "openai_responses");
+    }
 }

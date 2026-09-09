@@ -639,15 +639,13 @@ fn parse_protocol(s: &str) -> Protocol {
     match s {
         "openai" => Protocol::Openai,
         "anthropic" => Protocol::Anthropic,
+        "openai_responses" => Protocol::OpenaiResponses,
         _ => Protocol::Openai,
     }
 }
 
 fn protocol_str(p: &Protocol) -> &'static str {
-    match p {
-        Protocol::Openai => "openai",
-        Protocol::Anthropic => "anthropic",
-    }
+    p.as_str()
 }
 
 // ---------------------------------------------------------------------------
