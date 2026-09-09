@@ -2295,6 +2295,62 @@ impl crate::Storage for PostgresStorage {
         Ok(())
     }
 
+    // ---- Response Mappings ----
+
+    async fn insert_response_mapping(&self, mapping: &ResponseMapping) -> Result<(), DbErr> {
+        sqlx::query(
+            "INSERT INTO response_mappings (response_id, channel_id, model_name, key_id)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (response_id) DO UPDATE SET
+                channel_id = EXCLUDED.channel_id,
+                model_name = EXCLUDED.model_name,
+                key_id = EXCLUDED.key_id",
+        )
+        .bind(&mapping.response_id)
+        .bind(&mapping.channel_id)
+        .bind(&mapping.model_name)
+        .bind(&mapping.key_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn get_response_mapping(&self, response_id: &str) -> Result<Option<ResponseMapping>, DbErr> {
+        let row: Option<(String, String, Option<String>, Option<String>, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+            "SELECT response_id, channel_id, model_name, key_id, created_at
+             FROM response_mappings WHERE response_id = $1",
+        )
+        .bind(response_id)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        Ok(row.map(|(response_id, channel_id, model_name, key_id, created_at)| ResponseMapping {
+            response_id,
+            channel_id,
+            model_name,
+            key_id,
+            created_at: Some(created_at),
+        }))
+    }
+
+    async fn delete_response_mapping(&self, response_id: &str) -> Result<(), DbErr> {
+        sqlx::query("DELETE FROM response_mappings WHERE response_id = $1")
+            .bind(response_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    async fn delete_expired_response_mappings(&self, retention_days: i32) -> Result<u64, DbErr> {
+        let result = sqlx::query(
+            "DELETE FROM response_mappings WHERE created_at < now() - make_interval(days => $1)",
+        )
+        .bind(retention_days)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected())
+    }
+
     // ---- Groups ----
 
     async fn list_groups(&self) -> Result<Vec<Group>, DbErr> {

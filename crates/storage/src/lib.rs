@@ -158,6 +158,12 @@ pub trait Storage: Send + Sync {
     async fn update_model_fallback(&self, config: &ModelFallbackConfig) -> Result<ModelFallbackConfig, Box<dyn std::error::Error + Send + Sync>>;
     async fn delete_model_fallback(&self, id: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
 
+    // Response Mappings
+    async fn insert_response_mapping(&self, mapping: &ResponseMapping) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
+    async fn get_response_mapping(&self, response_id: &str) -> Result<Option<ResponseMapping>, Box<dyn std::error::Error + Send + Sync>>;
+    async fn delete_response_mapping(&self, response_id: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
+    async fn delete_expired_response_mappings(&self, retention_days: i32) -> Result<u64, Box<dyn std::error::Error + Send + Sync>>;
+
     // Seed data
     async fn seed_data(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
 }

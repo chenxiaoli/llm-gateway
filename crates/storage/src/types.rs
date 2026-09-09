@@ -556,6 +556,15 @@ impl Protocol {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResponseMapping {
+    pub response_id: String,
+    pub channel_id: String,
+    pub model_name: Option<String>,
+    pub key_id: Option<String>,
+    pub created_at: Option<DateTime<Utc>>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct UsageSummaryRecord {
     pub model_name: String,
