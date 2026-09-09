@@ -97,6 +97,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         system_info,
     });
 
+    // Purge expired response mappings hourly (30-day retention, aligned with
+    // OpenAI's stored-response retention).
+    {
+        let storage_for_cleanup = state.storage.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
+            loop {
+                interval.tick().await;
+                match storage_for_cleanup.delete_expired_response_mappings(30).await {
+                    Ok(n) if n > 0 => tracing::info!("[RESPONSE-MAPPINGS] purged {} expired rows", n),
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!("[RESPONSE-MAPPINGS] cleanup failed: {}", e),
+                }
+            }
+        });
+    }
+
     // Build router
     let app = axum::Router::new()
         // OpenAI compatible endpoints (now unified through proxy)
@@ -106,6 +123,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .route("/api/v1/user/models", get(api::user_models::list_user_models))
         .route("/v1/messages", post(api::proxy::messages))
         .route("/v1/responses", post(api::proxy::responses))
+        .route(
+            "/v1/responses/{id}",
+            get(api::proxy::responses_detail).delete(api::proxy::responses_delete),
+        )
+        .route("/v1/responses/{id}/cancel", post(api::proxy::responses_cancel))
         // Management API
         .merge(api::management::management_router())
         // Frontend static files (fallback for SPA)

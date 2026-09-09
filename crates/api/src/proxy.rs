@@ -1,4 +1,4 @@
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use rand::Rng as _;
@@ -1974,6 +1974,138 @@ pub async fn responses(
     body: String,
 ) -> Result<axum::response::Response, ApiError> {
     proxy_inner(state, headers, body, ProxyProtocol::OpenaiResponses, "/v1/responses".to_string()).await
+}
+
+/// GET /v1/responses/{id} — retrieve a stored response from its originating upstream.
+pub async fn responses_detail(
+    State(state): State<Arc<AppState>>,
+    Path(response_id): Path<String>,
+    headers: HeaderMap,
+) -> Result<axum::response::Response, ApiError> {
+    responses_aux_forward(state, headers, axum::http::Method::GET, &response_id, "").await
+}
+
+/// POST /v1/responses/{id}/cancel — cancel an in-progress response.
+pub async fn responses_cancel(
+    State(state): State<Arc<AppState>>,
+    Path(response_id): Path<String>,
+    headers: HeaderMap,
+) -> Result<axum::response::Response, ApiError> {
+    responses_aux_forward(state, headers, axum::http::Method::POST, &response_id, "/cancel").await
+}
+
+/// DELETE /v1/responses/{id} — delete a stored response upstream and locally.
+pub async fn responses_delete(
+    State(state): State<Arc<AppState>>,
+    Path(response_id): Path<String>,
+    headers: HeaderMap,
+) -> Result<axum::response::Response, ApiError> {
+    let resp = responses_aux_forward(state.clone(), headers, axum::http::Method::DELETE, &response_id, "").await?;
+    if resp.status().is_success() {
+        if let Err(e) = state.storage.delete_response_mapping(&response_id).await {
+            tracing::warn!("[PROXY] Failed to delete response mapping '{}': {}", response_id, e);
+        }
+    }
+    Ok(resp)
+}
+
+/// Shared forwarder for body-less /v1/responses auxiliary requests.
+/// Auth → mapping lookup → channel resolve → passthrough GET/POST/DELETE.
+async fn responses_aux_forward(
+    state: Arc<AppState>,
+    headers: HeaderMap,
+    method: axum::http::Method,
+    response_id: &str,
+    path_suffix: &str,
+) -> Result<axum::response::Response, ApiError> {
+    if !valid_response_id(response_id) {
+        return Err(ApiError::BadRequest("Invalid response id".to_string()));
+    }
+
+    let raw_token = extract_bearer_token(&headers)?;
+    let token_hash = hash_api_key(&raw_token);
+    let api_key = state
+        .storage
+        .get_key_by_hash(&token_hash)
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?
+        .ok_or(ApiError::Unauthorized)?;
+    if !api_key.enabled {
+        return Err(ApiError::Forbidden);
+    }
+
+    let mapping = state
+        .storage
+        .get_response_mapping(response_id)
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?
+        .ok_or(ApiError::NotFound(format!("Response '{}' not found", response_id)))?;
+
+    let channel = state
+        .registry
+        .resolve(&mapping.channel_id)
+        .await
+        .ok_or(ApiError::NotFound(format!("Response '{}' not found", response_id)))?;
+
+    let request_path = format!("/v1/responses/{}{}", response_id, path_suffix);
+    let upstream_url = channel.upstream_url(&request_path, ProxyProtocol::OpenaiResponses);
+
+    let client: reqwest::Client = match &channel.proxy_url {
+        Some(proxy_url) => {
+            let proxy = reqwest::Proxy::all(proxy_url)
+                .map_err(|e| ApiError::UpstreamError(502, format!("Invalid proxy URL: {}", e)))?;
+            reqwest::Client::builder()
+                .proxy(proxy)
+                .build()
+                .map_err(|e| ApiError::UpstreamError(502, format!("Proxy client error: {}", e)))?
+        }
+        None => reqwest::Client::new(),
+    };
+
+    let start = Instant::now();
+    let resp = client
+        .request(method, &upstream_url)
+        .header("Authorization", format!("Bearer {}", channel.upstream_api_key))
+        .header("Content-Type", "application/json")
+        .header("Accept-Encoding", "identity")
+        .send()
+        .await
+        .map_err(|e| ApiError::UpstreamError(502, format!("Connection error: {}", e)))?;
+
+    let status = resp.status().as_u16();
+    let body = resp.bytes().await.unwrap_or_default();
+
+    let task = AuditTask {
+        request_id: uuid::Uuid::new_v4().to_string(),
+        key_id: api_key.id.clone(),
+        user_id: api_key.created_by.clone(),
+        model_name: mapping.model_name.clone().unwrap_or_default(),
+        provider_id: channel.provider_id.clone(),
+        protocol: llm_gateway_storage::Protocol::OpenaiResponses,
+        stream: false,
+        request_body: String::new(),
+        response_bytes: body.to_vec(),
+        status_code: status as i32,
+        latency_ms: start.elapsed().as_millis() as i64,
+        pricing_policy: None,
+        markup_ratio: 0,
+        channel_id: Some(mapping.channel_id.clone()),
+        original_model: None,
+        upstream_model: None,
+        model_override_reason: None,
+        request_path: Some(request_path),
+        upstream_url: Some(upstream_url),
+        request_headers: None,
+        response_headers: None,
+        routes: Vec::new(),
+    };
+    dispatch_audit_task(&state, task).await;
+
+    Ok((
+        StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
+        body,
+    )
+        .into_response())
 }
 
 #[cfg(test)]

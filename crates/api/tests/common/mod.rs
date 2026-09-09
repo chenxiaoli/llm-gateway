@@ -114,7 +114,10 @@ pub async fn spawn_mock_upstream() -> String {
         .route(
             "/v1/responses",
             post(|body: axum::body::Bytes| async move {
-                let is_stream = String::from_utf8_lossy(&body).contains("\"stream\"");
+                let is_stream = serde_json::from_slice::<serde_json::Value>(&body)
+                    .ok()
+                    .and_then(|v| v.get("stream").and_then(|s| s.as_bool()))
+                    .unwrap_or(false);
                 if is_stream {
                     let sse = "event: response.created\n\
                                data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_mock_stream\"}}\n\n\

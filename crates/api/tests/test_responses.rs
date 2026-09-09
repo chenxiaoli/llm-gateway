@@ -17,6 +17,11 @@ use uuid::Uuid;
 fn build_app(state: Arc<llm_gateway_api::AppState>) -> axum::Router {
     axum::Router::new()
         .route("/v1/responses", post(proxy::responses))
+        .route(
+            "/v1/responses/{id}",
+            axum::routing::get(proxy::responses_detail).delete(proxy::responses_delete),
+        )
+        .route("/v1/responses/{id}/cancel", post(proxy::responses_cancel))
         .with_state(state)
 }
 
@@ -135,4 +140,146 @@ async fn post_responses_stream_forwards_sse_and_writes_mapping(pool: PgPool) {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     panic!("response mapping was not written after stream completed");
+}
+
+#[sqlx::test(migrator = "llm_gateway_storage::MIGRATOR")]
+async fn get_response_detail_routes_to_mock_upstream(pool: PgPool) {
+    let (state, channel_id) = seed(&pool).await;
+    state.storage.insert_response_mapping(&llm_gateway_storage::ResponseMapping {
+        response_id: "resp_mock_123".into(),
+        channel_id,
+        model_name: Some("gpt-4o".into()),
+        key_id: None,
+        created_at: None,
+    }).await.unwrap();
+
+    let app = build_app(state.clone());
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/v1/responses/resp_mock_123")
+                .header("authorization", "Bearer sk-test-responses")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(v["id"], serde_json::json!("resp_mock_123"));
+    assert_eq!(v["status"], serde_json::json!("completed"));
+}
+
+#[sqlx::test(migrator = "llm_gateway_storage::MIGRATOR")]
+async fn cancel_response_routes_to_mock_upstream(pool: PgPool) {
+    let (state, channel_id) = seed(&pool).await;
+    state.storage.insert_response_mapping(&llm_gateway_storage::ResponseMapping {
+        response_id: "resp_mock_123".into(),
+        channel_id,
+        model_name: Some("gpt-4o".into()),
+        key_id: None,
+        created_at: None,
+    }).await.unwrap();
+
+    let app = build_app(state.clone());
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/responses/resp_mock_123/cancel")
+                .header("authorization", "Bearer sk-test-responses")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(v["status"], serde_json::json!("cancelled"));
+}
+
+#[sqlx::test(migrator = "llm_gateway_storage::MIGRATOR")]
+async fn delete_response_removes_mapping(pool: PgPool) {
+    let (state, channel_id) = seed(&pool).await;
+    state.storage.insert_response_mapping(&llm_gateway_storage::ResponseMapping {
+        response_id: "resp_mock_123".into(),
+        channel_id,
+        model_name: None,
+        key_id: None,
+        created_at: None,
+    }).await.unwrap();
+
+    let app = build_app(state.clone());
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri("/v1/responses/resp_mock_123")
+                .header("authorization", "Bearer sk-test-responses")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+    assert!(state.storage.get_response_mapping("resp_mock_123").await.unwrap().is_none());
+}
+
+#[sqlx::test(migrator = "llm_gateway_storage::MIGRATOR")]
+async fn get_unknown_response_returns_404(pool: PgPool) {
+    let (state, _channel_id) = seed(&pool).await;
+    let app = build_app(state);
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/v1/responses/resp_does_not_exist")
+                .header("authorization", "Bearer sk-test-responses")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "llm_gateway_storage::MIGRATOR")]
+async fn invalid_response_id_returns_400(pool: PgPool) {
+    let (state, _channel_id) = seed(&pool).await;
+    let app = build_app(state);
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/v1/responses/bad%20id%21")
+                .header("authorization", "Bearer sk-test-responses")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+}
+
+#[sqlx::test(migrator = "llm_gateway_storage::MIGRATOR")]
+async fn aux_endpoint_requires_auth(pool: PgPool) {
+    let (state, _channel_id) = seed(&pool).await;
+    let app = build_app(state);
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/v1/responses/resp_mock_123")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 }
