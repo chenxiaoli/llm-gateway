@@ -2041,6 +2041,10 @@ async fn responses_aux_forward(
         .map_err(|e| ApiError::Internal(e.to_string()))?
         .ok_or(ApiError::NotFound(format!("Response '{}' not found", response_id)))?;
 
+    if mapping.key_id.as_deref().is_some_and(|k| k != api_key.id) {
+        return Err(ApiError::NotFound(format!("Response '{}' not found", response_id)));
+    }
+
     let channel = state
         .registry
         .resolve(&mapping.channel_id)
@@ -2050,17 +2054,15 @@ async fn responses_aux_forward(
     let request_path = format!("/v1/responses/{}{}", response_id, path_suffix);
     let upstream_url = channel.upstream_url(&request_path, ProxyProtocol::OpenaiResponses);
 
-    let client: reqwest::Client = match &channel.proxy_url {
-        Some(proxy_url) => {
-            let proxy = reqwest::Proxy::all(proxy_url)
-                .map_err(|e| ApiError::UpstreamError(502, format!("Invalid proxy URL: {}", e)))?;
-            reqwest::Client::builder()
-                .proxy(proxy)
-                .build()
-                .map_err(|e| ApiError::UpstreamError(502, format!("Proxy client error: {}", e)))?
-        }
-        None => reqwest::Client::new(),
-    };
+    let mut builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(30));
+    if let Some(proxy_url) = &channel.proxy_url {
+        let proxy = reqwest::Proxy::all(proxy_url)
+            .map_err(|e| ApiError::UpstreamError(502, format!("Invalid proxy URL: {}", e)))?;
+        builder = builder.proxy(proxy);
+    }
+    let client = builder
+        .build()
+        .map_err(|e| ApiError::UpstreamError(502, format!("Client build error: {}", e)))?;
 
     let start = Instant::now();
     let resp = client
@@ -2073,7 +2075,10 @@ async fn responses_aux_forward(
         .map_err(|e| ApiError::UpstreamError(502, format!("Connection error: {}", e)))?;
 
     let status = resp.status().as_u16();
-    let body = resp.bytes().await.unwrap_or_default();
+    let body = resp
+        .bytes()
+        .await
+        .map_err(|e| ApiError::UpstreamError(502, format!("Failed to read upstream body: {}", e)))?;
 
     let task = AuditTask {
         request_id: uuid::Uuid::new_v4().to_string(),

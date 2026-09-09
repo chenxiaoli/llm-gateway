@@ -267,6 +267,94 @@ async fn invalid_response_id_returns_400(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "llm_gateway_storage::MIGRATOR")]
+async fn aux_endpoint_rejects_wrong_owner(pool: PgPool) {
+    let (state, channel_id) = seed(&pool).await;
+
+    let other_key = state.storage.create_key(&ApiKey {
+        id: Uuid::new_v4().to_string(),
+        name: "other-key".into(),
+        key_hash: hash_api_key("sk-test-other"),
+        key_prefix: Some("sk-test-oth".into()),
+        rate_limit: None,
+        budget_monthly: None,
+        enabled: true,
+        created_by: None,
+        model_fallback_id: None,
+        created_at: chrono::Utc::now(),
+        updated_at: chrono::Utc::now(),
+    }).await.unwrap();
+
+    state.storage.insert_response_mapping(&llm_gateway_storage::ResponseMapping {
+        response_id: "resp_owned".into(),
+        channel_id,
+        model_name: Some("gpt-4o".into()),
+        key_id: Some(other_key.id.clone()),
+        created_at: None,
+    }).await.unwrap();
+
+    let app = build_app(state.clone());
+
+    // Non-owner key gets 404 (no existence oracle)
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/v1/responses/resp_owned")
+                .header("authorization", "Bearer sk-test-responses")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+    // Owner key gets 200 with the response body
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/v1/responses/resp_owned")
+                .header("authorization", "Bearer sk-test-other")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(v["id"], serde_json::json!("resp_owned"));
+}
+
+#[sqlx::test(migrator = "llm_gateway_storage::MIGRATOR")]
+async fn disabled_key_gets_403(pool: PgPool) {
+    let (state, _channel_id) = seed(&pool).await;
+    let app = build_app(state.clone());
+
+    let mut key = state.storage
+        .get_key_by_hash(&hash_api_key("sk-test-responses"))
+        .await
+        .unwrap()
+        .unwrap();
+    key.enabled = false;
+    state.storage.update_key(&key).await.unwrap();
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/v1/responses/resp_mock_123")
+                .header("authorization", "Bearer sk-test-responses")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+}
+
+#[sqlx::test(migrator = "llm_gateway_storage::MIGRATOR")]
 async fn aux_endpoint_requires_auth(pool: PgPool) {
     let (state, _channel_id) = seed(&pool).await;
     let app = build_app(state);
