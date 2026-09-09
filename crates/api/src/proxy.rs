@@ -60,8 +60,10 @@ pub struct ResolvedChannel {
 pub fn build_upstream_url(base_url: &str, request_path: &str, protocol: ProxyProtocol) -> String {
     let base = base_url.trim_end_matches('/');
     let suffix = match protocol {
-        // Strip /v1 prefix for OpenAI protocol - endpoints already include /v1
-        ProxyProtocol::OpenAI => request_path.strip_prefix("/v1").unwrap_or(request_path),
+        // Strip /v1 prefix - endpoints already include /v1
+        ProxyProtocol::OpenAI | ProxyProtocol::OpenaiResponses => {
+            request_path.strip_prefix("/v1").unwrap_or(request_path)
+        }
         ProxyProtocol::Anthropic => request_path,
     };
     format!("{}{}", base, suffix)
@@ -71,7 +73,7 @@ impl ResolvedChannel {
     /// Returns the upstream URL for the given protocol.
     pub fn upstream_url(&self, request_path: &str, protocol: ProxyProtocol) -> String {
         let base = match protocol {
-            ProxyProtocol::OpenAI => self.endpoint_openai.as_deref(),
+            ProxyProtocol::OpenAI | ProxyProtocol::OpenaiResponses => self.endpoint_openai.as_deref(),
             ProxyProtocol::Anthropic => self.endpoint_anthropic.as_deref(),
         };
         build_upstream_url(base.unwrap_or_default(), request_path, protocol)
@@ -94,6 +96,7 @@ pub trait ChannelRegistry: Send + Sync {
 pub enum ProxyProtocol {
     OpenAI,
     Anthropic,
+    OpenaiResponses,
 }
 
 // ─── InMemoryChannelRegistry ─────────────────────────────────────────────────
@@ -953,6 +956,39 @@ async fn proxy_inner(
     .await
 }
 
+/// Builds the upstream request body from the parsed client request:
+/// rewrites the model name to the channel's upstream model name (if mapped)
+/// and injects `stream_options: {"include_usage": true}` for streaming
+/// chat-completions requests so usage reaches us in the final SSE frame.
+fn prepare_upstream_body(
+    protocol: ProxyProtocol,
+    req_json: &serde_json::Value,
+    upstream_name: &str,
+    model_name: &str,
+    is_stream: bool,
+    fallback_body: &str,
+) -> String {
+    let mut modified = req_json.clone();
+    if upstream_name != model_name {
+        if let Some(model_obj) = modified.get_mut("model") {
+            *model_obj = serde_json::Value::String(upstream_name.to_string());
+        }
+    }
+    // stream_options is a chat-completions-only parameter; the Responses API rejects it
+    if is_stream
+        && matches!(protocol, ProxyProtocol::OpenAI)
+        && modified.get("stream_options").is_none()
+    {
+        if let Some(obj) = modified.as_object_mut() {
+            obj.insert(
+                "stream_options".to_string(),
+                serde_json::json!({"include_usage": true}),
+            );
+        }
+    }
+    serde_json::to_string(&modified).unwrap_or_else(|_| fallback_body.to_string())
+}
+
 /// Routing core: model lookup → channel resolution → failover → audit.
 /// Safe to recurse into — no auth, balance, or role lookups run here.
 /// Entry point is `proxy_inner`; recursion comes from `try_model_fallback`.
@@ -1270,23 +1306,14 @@ async fn proxy_route_and_forward(
         // Use upstream_model_name if provided, otherwise use the model name from request
         let upstream_name = channel_model.upstream_model_name.as_deref().unwrap_or(&model_name);
 
-        let modified_body = {
-            let mut req_json_modified = req_json.clone();
-            if upstream_name != &model_name {
-                if let Some(model_obj) = req_json_modified.get_mut("model") {
-                    *model_obj = serde_json::Value::String(upstream_name.to_string());
-                }
-            }
-            if is_stream && matches!(protocol, ProxyProtocol::OpenAI) && req_json_modified.get("stream_options").is_none() {
-                if let Some(obj) = req_json_modified.as_object_mut() {
-                    obj.insert(
-                        "stream_options".to_string(),
-                        serde_json::json!({"include_usage": true}),
-                    );
-                }
-            }
-            serde_json::to_string(&req_json_modified).unwrap_or_else(|_| body.clone())
-        };
+        let modified_body = prepare_upstream_body(
+            protocol,
+            &req_json,
+            upstream_name,
+            &model_name,
+            is_stream,
+            &body,
+        );
 
         let api_key_value = channel.upstream_api_key.clone();
 
@@ -1347,7 +1374,7 @@ async fn proxy_route_and_forward(
         let mut req = client.post(&upstream_url);
 
         match protocol {
-            ProxyProtocol::OpenAI => {
+            ProxyProtocol::OpenAI | ProxyProtocol::OpenaiResponses => {
                 req = req.header("Content-Type", "application/json");
             }
             ProxyProtocol::Anthropic => {
@@ -1517,6 +1544,7 @@ if status != 200 && status < 500 {
             let proto = match protocol {
                 ProxyProtocol::OpenAI => Protocol::Openai,
                 ProxyProtocol::Anthropic => Protocol::Anthropic,
+                ProxyProtocol::OpenaiResponses => Protocol::OpenaiResponses,
             };
 
             let pricing_policy = {
@@ -1628,6 +1656,7 @@ if status != 200 && status < 500 {
             let proto = match protocol {
                 ProxyProtocol::OpenAI => llm_gateway_storage::Protocol::Openai,
                 ProxyProtocol::Anthropic => llm_gateway_storage::Protocol::Anthropic,
+                ProxyProtocol::OpenaiResponses => llm_gateway_storage::Protocol::OpenaiResponses,
             };
 
             // Resolve pricing policy for cost calculation
@@ -1730,6 +1759,7 @@ if status != 200 && status < 500 {
         let proto = match protocol {
             ProxyProtocol::OpenAI => Protocol::Openai,
             ProxyProtocol::Anthropic => Protocol::Anthropic,
+            ProxyProtocol::OpenaiResponses => Protocol::OpenaiResponses,
         };
 
         // Build the success RouteAttempt and append it to the routes array.
@@ -1796,6 +1826,7 @@ if status != 200 && status < 500 {
             let proto = match protocol {
                 ProxyProtocol::OpenAI => Protocol::Openai,
                 ProxyProtocol::Anthropic => Protocol::Anthropic,
+                ProxyProtocol::OpenaiResponses => Protocol::OpenaiResponses,
             };
             let last_channel_id = last.channel_id.clone();
             let last_model_name = last.model.clone();
@@ -1869,13 +1900,13 @@ pub async fn messages(
     proxy_inner(state, headers, body, ProxyProtocol::Anthropic, "/v1/messages".to_string()).await
 }
 
-/// Wrapper for /v1/responses - uses OpenAI protocol, passthrough all fields
+/// Wrapper for /v1/responses - uses OpenAI Responses protocol, passthrough all fields
 pub async fn responses(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     body: String,
 ) -> Result<axum::response::Response, ApiError> {
-    proxy_inner(state, headers, body, ProxyProtocol::OpenAI, "/v1/responses".to_string()).await
+    proxy_inner(state, headers, body, ProxyProtocol::OpenaiResponses, "/v1/responses".to_string()).await
 }
 
 #[cfg(test)]
@@ -2002,5 +2033,61 @@ mod tests {
         let anthropic = ProxyProtocol::Anthropic;
         assert!(matches!(openai, ProxyProtocol::OpenAI));
         assert!(matches!(anthropic, ProxyProtocol::Anthropic));
+    }
+
+    #[test]
+    fn build_upstream_url_responses_strips_v1() {
+        let url = build_upstream_url(
+            "https://api.openai.com/v1",
+            "/v1/responses",
+            ProxyProtocol::OpenaiResponses,
+        );
+        assert_eq!(url, "https://api.openai.com/v1/responses");
+    }
+
+    #[test]
+    fn prepare_upstream_body_openai_stream_injects_usage_option() {
+        let req = serde_json::json!({"model": "gpt-4o", "stream": true});
+        let out = prepare_upstream_body(
+            ProxyProtocol::OpenAI,
+            &req,
+            "gpt-4o",
+            "gpt-4o",
+            true,
+            "{}",
+        );
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["stream_options"]["include_usage"], serde_json::json!(true));
+    }
+
+    #[test]
+    fn prepare_upstream_body_responses_stream_does_not_inject() {
+        let req = serde_json::json!({"model": "gpt-4o", "stream": true});
+        let out = prepare_upstream_body(
+            ProxyProtocol::OpenaiResponses,
+            &req,
+            "gpt-4o",
+            "gpt-4o",
+            true,
+            "{}",
+        );
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert!(v.get("stream_options").is_none());
+    }
+
+    #[test]
+    fn prepare_upstream_body_rewrites_model() {
+        let req = serde_json::json!({"model": "gpt-4o", "input": "hi"});
+        let out = prepare_upstream_body(
+            ProxyProtocol::OpenaiResponses,
+            &req,
+            "gpt-4o-2024-11-20",
+            "gpt-4o",
+            false,
+            "{}",
+        );
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["model"], serde_json::json!("gpt-4o-2024-11-20"));
+        assert_eq!(v["input"], serde_json::json!("hi"));
     }
 }

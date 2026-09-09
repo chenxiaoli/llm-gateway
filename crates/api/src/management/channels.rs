@@ -628,6 +628,7 @@ pub async fn test_channel(
         let request_path = match protocol {
             crate::proxy::ProxyProtocol::OpenAI => "/v1/chat/completions",
             crate::proxy::ProxyProtocol::Anthropic => "/v1/messages",
+            crate::proxy::ProxyProtocol::OpenaiResponses => "/v1/responses",
         };
         let upstream_url = crate::proxy::build_upstream_url(base_url, request_path, protocol);
         let is_anthropic = matches!(protocol, crate::proxy::ProxyProtocol::Anthropic);
