@@ -1,7 +1,7 @@
 mod common;
 
 use common::make_state;
-use llm_gateway_storage::{ResponseMapping, Storage};
+use llm_gateway_storage::ResponseMapping;
 
 #[sqlx::test(migrator = "llm_gateway_storage::MIGRATOR")]
 async fn response_mapping_roundtrip(pool: sqlx::PgPool) {
