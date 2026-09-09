@@ -581,6 +581,28 @@ fn parse_recovery_timestamp(error_message: &str) -> Option<chrono::DateTime<chro
     None
 }
 
+/// Response ids must be short ASCII identifiers safe to store and match on.
+fn valid_response_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 256
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// Extract `response.id` from an SSE data payload (e.g. `response.created`).
+/// Returns None for events that don't carry a response object.
+fn extract_streamed_response_id(data: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(data).ok()?;
+    let id = v.get("response")?.get("id")?.as_str()?;
+    if id.is_empty() { None } else { Some(id.to_string()) }
+}
+
+/// Extract top-level `id` from a non-streaming JSON response body.
+fn extract_body_response_id(bytes: &[u8]) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    let id = v.get("id")?.as_str()?;
+    if id.is_empty() { None } else { Some(id.to_string()) }
+}
+
 /// SSE passthrough with concurrent accumulation for DB logging.
 async fn process_sse_stream(
     upstream_resp: reqwest::Response,
@@ -592,6 +614,7 @@ async fn process_sse_stream(
     tokio::pin!(byte_stream);
     let mut line_buf = String::new();
     let mut accumulated = String::new();
+    let mut captured_response_id: Option<String> = None;
 
     'outer: loop {
         let mut saw_error = false;
@@ -630,6 +653,18 @@ async fn process_sse_stream(
                             }
 
                             let data = data_parts.join("\n");
+
+                            // Capture response id from the first event carrying one
+                            // (OpenAI Responses protocol only, e.g. response.created).
+                            if captured_response_id.is_none()
+                                && matches!(audit_params.protocol, llm_gateway_storage::Protocol::OpenaiResponses)
+                            {
+                                if let Some(id) = extract_streamed_response_id(&data) {
+                                    if valid_response_id(&id) {
+                                        captured_response_id = Some(id);
+                                    }
+                                }
+                            }
 
                             // Accumulate raw event block as-is for audit (exact upstream format)
                             accumulated.push_str(&raw_event);
@@ -695,6 +730,21 @@ async fn process_sse_stream(
     }
 
     drop(tx);
+
+    // Persist the captured response id -> channel mapping (best effort).
+    if let Some(rid) = captured_response_id {
+        let mapping = llm_gateway_storage::ResponseMapping {
+            response_id: rid,
+            channel_id: audit_params.channel_id.clone(),
+            model_name: Some(audit_params.model_name.clone()),
+            key_id: Some(audit_params.key_id.clone()),
+            created_at: None,
+        };
+        if let Err(e) = state.storage.insert_response_mapping(&mapping).await {
+            tracing::warn!("[PROXY] Failed to persist response mapping: {}", e);
+        }
+    }
+
     let latency_ms = audit_params.start_total.elapsed().as_millis() as i64;
     let attempt_latency_ms = audit_params.attempt_start.elapsed().as_millis() as i64;
 
@@ -1743,6 +1793,23 @@ if status != 200 && status < 500 {
         };
         let response_bytes = resp.bytes().await.unwrap_or_default().to_vec();
 
+        // Capture response id for OpenAI Responses protocol so auxiliary requests
+        // (GET/cancel/DELETE) can route back to the channel that created the response.
+        if matches!(protocol, ProxyProtocol::OpenaiResponses) {
+            if let Some(rid) = extract_body_response_id(&response_bytes).filter(|id| valid_response_id(id)) {
+                let mapping = llm_gateway_storage::ResponseMapping {
+                    response_id: rid,
+                    channel_id: channel.channel_id.to_string(),
+                    model_name: Some(upstream_name.to_string()),
+                    key_id: Some(api_key.id.clone()),
+                    created_at: None,
+                };
+                if let Err(e) = state.storage.insert_response_mapping(&mapping).await {
+                    tracing::warn!("[PROXY] Failed to persist response mapping: {}", e);
+                }
+            }
+        }
+
         // Resolve pricing policy for cost calculation
         let pricing_policy = {
             let policy_id = channel_model.pricing_policy_id.as_deref()
@@ -2089,5 +2156,28 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(v["model"], serde_json::json!("gpt-4o-2024-11-20"));
         assert_eq!(v["input"], serde_json::json!("hi"));
+    }
+
+    #[test]
+    fn extract_streamed_response_id_from_response_event() {
+        let data = r#"{"type":"response.created","response":{"id":"resp_abc"}}"#;
+        assert_eq!(extract_streamed_response_id(data), Some("resp_abc".to_string()));
+        assert_eq!(extract_streamed_response_id(r#"{"type":"response.output_text.delta","delta":"hi"}"#), None);
+    }
+
+    #[test]
+    fn extract_body_response_id_from_json() {
+        let body = br#"{"id":"resp_xyz","object":"response"}"#;
+        assert_eq!(extract_body_response_id(body), Some("resp_xyz".to_string()));
+        assert_eq!(extract_body_response_id(br#"{"error":"x"}"#), None);
+    }
+
+    #[test]
+    fn valid_response_id_charset() {
+        assert!(valid_response_id("resp_ABC-123_"));
+        assert!(!valid_response_id("resp/abc"));
+        assert!(!valid_response_id("bad id"));
+        assert!(!valid_response_id(""));
+        assert!(!valid_response_id("a%20b"));
     }
 }

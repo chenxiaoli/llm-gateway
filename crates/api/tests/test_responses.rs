@@ -1,0 +1,138 @@
+mod common;
+
+use axum::body::{to_bytes, Body};
+use axum::http::{Request, StatusCode};
+use axum::routing::post;
+use common::{make_state_with_registry, spawn_mock_upstream, StaticRegistry};
+use llm_gateway_auth::hash_api_key;
+use llm_gateway_api::proxy;
+use llm_gateway_api::ResolvedChannel;
+use llm_gateway_storage::{ApiKey, Model};
+use sqlx::PgPool;
+use std::collections::HashMap;
+use std::sync::Arc;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+fn build_app(state: Arc<llm_gateway_api::AppState>) -> axum::Router {
+    axum::Router::new()
+        .route("/v1/responses", post(proxy::responses))
+        .with_state(state)
+}
+
+async fn seed(pool: &PgPool) -> (Arc<llm_gateway_api::AppState>, String) {
+    let base_url = spawn_mock_upstream().await;
+    let channel_id = Uuid::new_v4();
+    let channel = ResolvedChannel {
+        channel_id,
+        provider_id: "prov-mock".into(),
+        name: "mock-openai".into(),
+        endpoint_openai: Some(format!("{}/v1", base_url)),
+        endpoint_anthropic: None,
+        upstream_api_key: "sk-mock".into(),
+        adapter: proxy::ProxyProtocol::OpenaiResponses,
+        timeout_ms: 30_000,
+        priority: 1,
+        weight: None,
+        model_overrides: HashMap::from([(
+            "gpt-4o".to_lowercase(),
+            proxy::ChannelModelEnriched {
+                upstream_model_name: None,
+                pricing_policy_id: None,
+                markup_ratio: 10_000,
+            },
+        )]),
+        proxy_url: None,
+        group_id: None,
+        available_hours: None,
+    };
+    let state = make_state_with_registry(pool.clone(), Arc::new(StaticRegistry(vec![channel])));
+
+    state.storage.create_model(&Model {
+        id: Uuid::new_v4().to_string(),
+        name: "gpt-4o".into(),
+        model_type: None,
+        pricing_policy_id: None,
+        created_at: chrono::Utc::now(),
+    }).await.unwrap();
+
+    state.storage.create_key(&ApiKey {
+        id: Uuid::new_v4().to_string(),
+        name: "test-key".into(),
+        key_hash: hash_api_key("sk-test-responses"),
+        key_prefix: Some("sk-test".into()),
+        rate_limit: None,
+        budget_monthly: None,
+        enabled: true,
+        created_by: None,
+        model_fallback_id: None,
+        created_at: chrono::Utc::now(),
+        updated_at: chrono::Utc::now(),
+    }).await.unwrap();
+
+    (state, channel_id.to_string())
+}
+
+#[sqlx::test(migrator = "llm_gateway_storage::MIGRATOR")]
+async fn post_responses_non_stream_writes_mapping(pool: PgPool) {
+    let (state, _channel_id) = seed(&pool).await;
+    let app = build_app(state.clone());
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/responses")
+                .header("authorization", "Bearer sk-test-responses")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({"model": "gpt-4o", "input": "Hello"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(v["id"], serde_json::json!("resp_mock_123"));
+
+    let mapping = state.storage.get_response_mapping("resp_mock_123").await.unwrap().unwrap();
+    assert_eq!(mapping.model_name.as_deref(), Some("gpt-4o"));
+}
+
+#[sqlx::test(migrator = "llm_gateway_storage::MIGRATOR")]
+async fn post_responses_stream_forwards_sse_and_writes_mapping(pool: PgPool) {
+    let (state, _channel_id) = seed(&pool).await;
+    let app = build_app(state.clone());
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/responses")
+                .header("authorization", "Bearer sk-test-responses")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({"model": "gpt-4o", "input": "Hello", "stream": true}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("response.created"));
+    assert!(text.contains("response.completed"));
+    assert!(text.contains("resp_mock_stream"));
+
+    // process_sse_stream runs in a spawned task; poll for the mapping
+    for _ in 0..40 {
+        if state.storage.get_response_mapping("resp_mock_stream").await.unwrap().is_some() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("response mapping was not written after stream completed");
+}
