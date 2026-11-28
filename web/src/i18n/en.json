@@ -123,6 +123,8 @@
     "userDeleted": "User deleted",
     "userUpdateFailed": "Failed to update user",
     "userDeleteFailed": "Failed to delete user",
+    "userPasswordUpdated": "Password changed",
+    "userPasswordUpdateFailed": "Failed to change password",
     "groupCreated": "Group created",
     "groupCreateFailed": "Failed to create group",
     "groupUpdated": "Group updated",
@@ -805,6 +807,7 @@
       "noGroup": "None",
       "recharge": "Recharge",
       "adjust": "Adjust",
+      "changePassword": "Change Password",
       "recentTransactions": "Recent Transactions",
       "noTransactions": "No transactions yet",
       "credit": "Credit",
@@ -828,6 +831,11 @@
       "descriptionLabel": "Description",
       "descriptionPlaceholder": "e.g. Customer compensation",
       "confirmAdjustment": "Confirm Adjustment"
+    },
+    "passwordModal": {
+      "title": "Change Password",
+      "resetNotice": "The user's session is invalidated and they must sign in again.",
+      "confirm": "Confirm"
     },
     "detail": "Detail",
     "usage": "Usage",

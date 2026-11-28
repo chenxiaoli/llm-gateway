@@ -1,9 +1,10 @@
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::Json;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+use llm_gateway_auth::{hash_password, validate_password};
 use llm_gateway_storage::{units_to_usd, PaginatedResponse, PaginationParams, UpdateUser as StorageUpdateUser, User, UserWithBalance};
 
 use crate::error::ApiError;
@@ -118,6 +119,41 @@ pub async fn update_user(
         user.group_id = group_id.clone();
     }
 
+    user.updated_at = chrono::Utc::now();
+
+    let updated = state.storage.update_user(&user).await.map_err(|e| ApiError::Internal(e.to_string()))?;
+    let mut resp = UserResponse::from(&updated);
+    if let Some(ref gid) = resp.group_id {
+        if let Some(g) = state.storage.get_group(gid).await
+            .map_err(|e| ApiError::Internal(e.to_string()))? {
+            resp.group_name = Some(g.name);
+        }
+    }
+    Ok(Json(resp))
+}
+
+#[derive(Deserialize)]
+pub struct SetPasswordRequest {
+    pub new_password: String,
+}
+
+/// Admin-initiated password reset. The target user's refresh token is cleared
+/// so previously issued sessions cannot mint new access tokens.
+pub async fn set_user_password(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(input): Json<SetPasswordRequest>,
+) -> Result<Json<UserResponse>, ApiError> {
+    require_admin(&headers, &state.jwt_secret)?;
+
+    validate_password(&input.new_password).map_err(ApiError::BadRequest)?;
+
+    let mut user = state.storage.get_user(&id).await.map_err(|e| ApiError::Internal(e.to_string()))?
+        .ok_or(ApiError::NotFound(format!("User '{}' not found", id)))?;
+
+    user.password = hash_password(&input.new_password).map_err(|e| ApiError::Internal(e.to_string()))?;
+    user.refresh_token = None;
     user.updated_at = chrono::Utc::now();
 
     let updated = state.storage.update_user(&user).await.map_err(|e| ApiError::Internal(e.to_string()))?;

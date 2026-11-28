@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { listUsers, updateUser, deleteUser } from '../api/users';
+import { listUsers, updateUser, deleteUser, setUserPassword } from '../api/users';
 import type { UpdateUserRequest } from '../types';
 import { toast } from 'sonner';
 import { getErrorMessage } from '../api/client';
@@ -15,6 +15,15 @@ export function useUpdateUser() {
     mutationFn: ({ id, input }: { id: string; input: UpdateUserRequest }) => updateUser(id, input),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['users'] }); toast.success(i18n.t('toasts.userUpdated')); },
     onError: (err) => { toast.error(getErrorMessage(err, i18n.t('toasts.userUpdateFailed'))); },
+  });
+}
+
+export function useSetUserPassword() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, newPassword }: { id: string; newPassword: string }) => setUserPassword(id, newPassword),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['users'] }); toast.success(i18n.t('toasts.userPasswordUpdated')); },
+    onError: (err) => { toast.error(getErrorMessage(err, i18n.t('toasts.userPasswordUpdateFailed'))); },
   });
 }
 

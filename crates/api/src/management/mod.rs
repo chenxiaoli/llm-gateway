@@ -130,6 +130,10 @@ pub fn management_router() -> Router<Arc<AppState>> {
             "/api/v1/admin/users/{id}",
             patch(users::update_user).delete(users::delete_user),
         )
+        .route(
+            "/api/v1/admin/users/{id}/password",
+            patch(users::set_user_password),
+        )
         // Account / Balance (admin)
         .route(
             "/api/v1/admin/users/{id}/balance",

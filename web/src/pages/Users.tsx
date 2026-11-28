@@ -5,7 +5,7 @@ import { Wallet, X, DollarSign, MessageSquare, Zap } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
-import { useUsers, useUpdateUser, useDeleteUser } from '../hooks/useUsers';
+import { useUsers, useUpdateUser, useDeleteUser, useSetUserPassword } from '../hooks/useUsers';
 import { useGroups } from '../hooks/useGroups';
 import { useUserBalance, useRechargeUser, useAdjustUser } from '../hooks/useAccounts';
 import { useUsage, useUsageSummary } from '../hooks/useUsage';
@@ -18,6 +18,7 @@ import { Badge } from '../components/ui/Badge';
 import { Select } from '../components/ui/Select';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { Modal } from '../components/ui/Modal';
+import { toast } from 'sonner';
 
 const EASE = [0.16, 1, 0.3, 1] as const;
 
@@ -95,15 +96,19 @@ function UserDrawer({ user, onClose }: { user: UserResponse | null; onClose: () 
   const rechargeMutation = useRechargeUser();
   const adjustMutation = useAdjustUser();
   const updateMutation = useUpdateUser();
+  const passwordMutation = useSetUserPassword();
   const { data: groupsData } = useGroups();
   const groups = groupsData?.items ?? [];
 
   const [rechargeOpen, setRechargeOpen] = useState(false);
   const [adjustOpen, setAdjustOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const [rechargeAmount, setRechargeAmount] = useState('');
   const [adjustAmount, setAdjustAmount] = useState('');
   const [adjustType, setAdjustType] = useState<'credit_adjustment' | 'debit_refund'>('credit_adjustment');
   const [description, setDescription] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
 
   const account = data?.account;
   const transactions = data?.transactions?.items ?? [];
@@ -148,6 +153,28 @@ function UserDrawer({ user, onClose }: { user: UserResponse | null; onClose: () 
   };
 
   const isOpen = userId !== null;
+
+  const handleSetPassword = () => {
+    if (!userId) return;
+    if (newPassword !== confirmPassword) {
+      toast.error(t('auth.errorMismatch'));
+      return;
+    }
+    if (newPassword.length < 8) {
+      toast.error(t('auth.errorShort'));
+      return;
+    }
+    passwordMutation.mutate(
+      { id: userId, newPassword },
+      {
+        onSuccess: () => {
+          setPasswordOpen(false);
+          setNewPassword('');
+          setConfirmPassword('');
+        },
+      }
+    );
+  };
 
   return (
     <DrawerShell title={t('users.drawer.title')} isOpen={isOpen} onClose={onClose} width={480}>
@@ -198,6 +225,10 @@ function UserDrawer({ user, onClose }: { user: UserResponse | null; onClose: () 
             <Button size="sm" className="flex-1" onClick={() => setRechargeOpen(true)}>{t('users.drawer.recharge')}</Button>
             <Button variant="secondary" size="sm" className="flex-1" onClick={() => setAdjustOpen(true)}>{t('users.drawer.adjust')}</Button>
           </div>
+
+          <Button variant="ghost" size="sm" className="w-full" onClick={() => setPasswordOpen(true)}>
+            {t('users.drawer.changePassword')}
+          </Button>
 
           <div>
             <h4 className="text-sm font-bold text-base-content/70 mb-3">{t('users.drawer.recentTransactions')}</h4>
@@ -302,6 +333,46 @@ function UserDrawer({ user, onClose }: { user: UserResponse | null; onClose: () 
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="ghost" onClick={() => setAdjustOpen(false)}>{t('common.cancel')}</Button>
             <Button onClick={handleAdjust} loading={adjustMutation.isPending}>{t('users.adjustModal.confirmAdjustment')}</Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Password Modal */}
+      <Modal open={passwordOpen} onClose={() => setPasswordOpen(false)} title={t('users.passwordModal.title')}>
+        <div className="space-y-4">
+          <div>
+            <label htmlFor="admin-new-password" className="text-xs font-semibold uppercase tracking-wider text-base-content/50 mb-1.5 block">
+              {t('auth.newPassword')}
+            </label>
+            <input
+              id="admin-new-password"
+              type="password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              minLength={8}
+              required
+              className="w-full h-10 rounded-lg border border-base-300 bg-base-200/50 px-3 text-sm text-base-content focus:outline-none focus:border-accent/60 focus:ring-1 focus:ring-accent/20 transition-colors"
+            />
+            <p className="text-xs text-base-content/30 mt-1">{t('auth.minChars')}</p>
+          </div>
+          <div>
+            <label htmlFor="admin-confirm-password" className="text-xs font-semibold uppercase tracking-wider text-base-content/50 mb-1.5 block">
+              {t('auth.confirmNewPassword')}
+            </label>
+            <input
+              id="admin-confirm-password"
+              type="password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              minLength={8}
+              required
+              className="w-full h-10 rounded-lg border border-base-300 bg-base-200/50 px-3 text-sm text-base-content focus:outline-none focus:border-accent/60 focus:ring-1 focus:ring-accent/20 transition-colors"
+            />
+          </div>
+          <p className="text-xs text-base-content/40">{t('users.passwordModal.resetNotice')}</p>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="ghost" onClick={() => setPasswordOpen(false)}>{t('common.cancel')}</Button>
+            <Button onClick={handleSetPassword} loading={passwordMutation.isPending}>{t('users.passwordModal.confirm')}</Button>
           </div>
         </div>
       </Modal>

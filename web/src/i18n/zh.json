@@ -123,6 +123,8 @@
     "userDeleted": "用户已删除",
     "userUpdateFailed": "更新用户失败",
     "userDeleteFailed": "删除用户失败",
+    "userPasswordUpdated": "密码已修改",
+    "userPasswordUpdateFailed": "修改密码失败",
     "groupCreated": "分组已创建",
     "groupCreateFailed": "创建分组失败",
     "groupUpdated": "分组已更新",
@@ -805,6 +807,7 @@
       "noGroup": "无",
       "recharge": "充值",
       "adjust": "调整",
+      "changePassword": "修改密码",
       "recentTransactions": "最近交易",
       "noTransactions": "暂无交易记录",
       "credit": "充值",
@@ -828,6 +831,11 @@
       "descriptionLabel": "描述",
       "descriptionPlaceholder": "例如：客户补偿",
       "confirmAdjustment": "确认调整"
+    },
+    "passwordModal": {
+      "title": "修改密码",
+      "resetNotice": "修改后该用户的登录状态会失效，需要重新登录。",
+      "confirm": "确认修改"
     },
     "detail": "详情",
     "usage": "用量",

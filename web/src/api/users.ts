@@ -13,6 +13,13 @@ export async function updateUser(id: string, input: UpdateUserRequest): Promise<
   return data;
 }
 
+export async function setUserPassword(id: string, newPassword: string): Promise<UserResponse> {
+  const { data } = await adminApiClient.patch<UserResponse>(`/users/${id}/password`, {
+    new_password: newPassword,
+  });
+  return data;
+}
+
 export async function deleteUser(id: string): Promise<void> {
   await adminApiClient.delete(`/users/${id}`);
 }
