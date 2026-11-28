@@ -16,6 +16,7 @@ test-results/
 .env
 .env.local
 .env.*.local
+nats.creds
 
 # IDE
 .idea/
