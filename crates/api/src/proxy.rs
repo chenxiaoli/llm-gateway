@@ -518,6 +518,81 @@ async fn dispatch_audit_task(
     publish_audit_events(state, &task, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost).await;
 }
 
+/// Build the audit row for a request that never reached an upstream.
+///
+/// Routing failures used to return early with an error and no audit row at
+/// all, so a 404 left nothing to debug against in the audit log. The row
+/// carries the accumulated route attempts, which explain *why* routing failed
+/// (model not registered, no enabled channel, circuit breaker open, …).
+fn routing_failure_audit_task(
+    request_id: &str,
+    api_key: &llm_gateway_storage::ApiKey,
+    model_name: &str,
+    protocol: ProxyProtocol,
+    is_stream: bool,
+    body: &str,
+    request_path: &str,
+    status_code: i32,
+    error_message: &str,
+    routes: &[llm_gateway_storage::RouteAttempt],
+) -> AuditTask {
+    let proto = match protocol {
+        ProxyProtocol::OpenAI => Protocol::Openai,
+        ProxyProtocol::Anthropic => Protocol::Anthropic,
+        ProxyProtocol::OpenaiResponses => Protocol::OpenaiResponses,
+    };
+
+    let response_body = serde_json::json!({
+        "error": { "message": error_message, "type": status_code }
+    })
+    .to_string();
+
+    AuditTask {
+        request_id: request_id.to_string(),
+        key_id: api_key.id.clone(),
+        user_id: api_key.created_by.clone(),
+        model_name: model_name.to_string(),
+        provider_id: String::new(),
+        protocol: proto,
+        stream: is_stream,
+        request_body: body.to_string(),
+        response_bytes: response_body.into_bytes(),
+        status_code,
+        latency_ms: 0,
+        pricing_policy: None,
+        markup_ratio: 0,
+        channel_id: None,
+        original_model: Some(model_name.to_string()),
+        upstream_model: None,
+        model_override_reason: None,
+        request_path: Some(request_path.to_string()),
+        upstream_url: None,
+        request_headers: None,
+        response_headers: None,
+        routes: routes.to_vec(),
+    }
+}
+
+async fn dispatch_routing_failure_audit(
+    state: &Arc<AppState>,
+    request_id: &str,
+    api_key: &llm_gateway_storage::ApiKey,
+    model_name: &str,
+    protocol: ProxyProtocol,
+    is_stream: bool,
+    body: &str,
+    request_path: &str,
+    status_code: i32,
+    error_message: &str,
+    routes: &[llm_gateway_storage::RouteAttempt],
+) {
+    let task = routing_failure_audit_task(
+        request_id, api_key, model_name, protocol, is_stream, body, request_path,
+        status_code, error_message, routes,
+    );
+    dispatch_audit_task(state, task).await;
+}
+
 /// Parameters for SSE AuditTask construction
 pub struct SseAuditParams {
     pub request_id: String,
@@ -581,6 +656,20 @@ fn parse_recovery_timestamp(error_message: &str) -> Option<chrono::DateTime<chro
     None
 }
 
+/// True when an SSE data payload is itself an error object — e.g. z.ai style
+/// `data: {"error":{"code":"1302","message":"..."}}` sent with no `event: error`
+/// line. Ordinary chunks (choices / message_start / response.created …) and
+/// `{"error":null}` return false.
+fn sse_data_is_error(data: &str) -> bool {
+    match serde_json::from_str::<serde_json::Value>(data) {
+        Ok(v) => match v.get("error") {
+            Some(serde_json::Value::Object(_)) | Some(serde_json::Value::String(_)) => true,
+            _ => false,
+        },
+        Err(_) => false,
+    }
+}
+
 /// Response ids must be short ASCII identifiers safe to store and match on.
 fn valid_response_id(id: &str) -> bool {
     !id.is_empty()
@@ -615,11 +704,12 @@ async fn process_sse_stream(
     let mut line_buf = String::new();
     let mut accumulated = String::new();
     let mut captured_response_id: Option<String> = None;
+    // Hoisted above the loop so they survive `break 'outer` — the audit
+    // dispatch at stream end reads them to record the real outcome.
+    let mut saw_error = false;
+    let mut error_message = String::new();
 
     'outer: loop {
-        let mut saw_error = false;
-        let mut error_message = String::new();
-
         match futures::TryStreamExt::try_next(&mut byte_stream).await {
             Ok(Some(chunk)) => {
                 // Accumulate for audit
@@ -671,17 +761,20 @@ async fn process_sse_stream(
                             accumulated.push_str("\n\n");
 
                             // Forward to client
+                            let is_error_event = event_type.as_deref() == Some("error");
                             let mut sse_event = Event::default().data(&data);
                             if let Some(et) = event_type {
                                 sse_event = sse_event.event(et.clone());
-                                // Detect SSE error events
-                                if et == "error" {
-                                    saw_error = true;
-                                    error_message = data.clone();
-                                }
                             }
                             if let Some(id) = event_id {
                                 sse_event = sse_event.id(id);
+                            }
+                            // Detect in-stream errors: either an `event: error`
+                            // block or a data-only error payload (e.g. z.ai
+                            // `data: {"error":{"code":"1302",...}}`).
+                            if !saw_error && (is_error_event || sse_data_is_error(&data)) {
+                                saw_error = true;
+                                error_message = data.clone();
                             }
                             if tx.send(Ok(sse_event)).await.is_err() {
                                 tracing::debug!("[PROXY] client disconnected");
@@ -750,17 +843,22 @@ async fn process_sse_stream(
 
     tracing::info!("[PROXY] SSE stream complete, latency={}ms", latency_ms);
 
-    // Build the success RouteAttempt and append it to the history collected
-    // before this successful attempt. This produces the full routes array
-    // for the single AuditTask dispatched at stream end.
+    // In-stream error: the upstream answered 200 but the stream carried an
+    // error payload. Record 502 (bad upstream payload) instead of a fake 200
+    // so the audit log reflects the failed request.
+    let final_status: i32 = if saw_error { 502 } else { 200 };
+
+    // Build the terminal RouteAttempt and append it to the history collected
+    // before this attempt. This produces the full routes array for the single
+    // AuditTask dispatched at stream end.
     let mut routes = audit_params.routes.clone();
     routes.push(llm_gateway_storage::RouteAttempt {
         model: audit_params.model_name.clone(),
         channel_id: audit_params.channel_id.clone(),
         channel_name: audit_params.channel_name.clone(),
         provider_id: audit_params.provider_id.clone(),
-        status_code: 200,
-        error_message: None,
+        status_code: final_status,
+        error_message: if saw_error { Some(error_message.clone()) } else { None },
         latency_ms: attempt_latency_ms,
         started_at: chrono::Utc::now(),
     });
@@ -775,7 +873,7 @@ async fn process_sse_stream(
         stream: true,
         request_body: audit_params.modified_body,
         response_bytes: accumulated.into_bytes(),
-        status_code: 200,
+        status_code: final_status,
         latency_ms,
         pricing_policy: audit_params.pricing_policy,
         markup_ratio: audit_params.markup_ratio,
@@ -1109,6 +1207,12 @@ async fn proxy_route_and_forward(
                 ).await {
                     return Ok(resp);
                 }
+                let err = format!("Model '{}' not found", model_name);
+                dispatch_routing_failure_audit(
+                    &state, &request_id, &api_key, &client_requested_model, protocol,
+                    is_stream, &body, &request_path, 404, &err, routes,
+                ).await;
+                return Err(ApiError::NotFound(err));
             }
             return Err(ApiError::NotFound(format!("Model '{}' not found", model_name)));
         }
@@ -1163,6 +1267,12 @@ async fn proxy_route_and_forward(
                 ).await {
                     return Ok(resp);
                 }
+                let err = format!("No enabled channels for model '{}'", model_name);
+                dispatch_routing_failure_audit(
+                    &state, &request_id, &api_key, &client_requested_model, protocol,
+                    is_stream, &body, &request_path, 404, &err, routes,
+                ).await;
+                return Err(ApiError::NotFound(err));
             }
             return Err(ApiError::NotFound(format!("No enabled channels for model '{}'", model_name)));
         }
@@ -1250,17 +1360,43 @@ async fn proxy_route_and_forward(
                 ).await {
                     return Ok(resp);
                 }
+                let err = format!("No enabled channels for model '{}'", model_name);
+                dispatch_routing_failure_audit(
+                    &state, &request_id, &api_key, &client_requested_model, protocol,
+                    is_stream, &body, &request_path, 404, &err, routes,
+                ).await;
+                return Err(ApiError::NotFound(err));
             }
             return Err(ApiError::NotFound(format!("No enabled channels for model '{}'", model_name)));
         }
 
         let provider_id = available_channels[0].1.provider_id.as_str();
-        let provider = state
+        let provider = match state
             .storage
             .get_provider(provider_id)
             .await
-            .map_err(|e| ApiError::Internal(e.to_string()))?
-            .ok_or(ApiError::NotFound(format!("Provider '{}' not found", provider_id)))?;
+            .map_err(|e| ApiError::Internal(e.to_string()))? {
+            Some(p) => p,
+            None => {
+                if fallback_depth == 0 {
+                    if let Some(resp) = try_model_fallback(
+                        &state, &headers, &body, &client_requested_model, &api_key,
+                        &request_user_id, request_is_admin, &request_id,
+                        protocol, &request_path,
+                        routes,
+                    ).await {
+                        return Ok(resp);
+                    }
+                    let err = format!("Provider '{}' not found", provider_id);
+                    dispatch_routing_failure_audit(
+                        &state, &request_id, &api_key, &client_requested_model, protocol,
+                        is_stream, &body, &request_path, 404, &err, routes,
+                    ).await;
+                    return Err(ApiError::NotFound(err));
+                }
+                return Err(ApiError::NotFound(format!("Provider '{}' not found", provider_id)));
+            }
+        };
 
         let mut candidates: Vec<(ResolvedChannel, llm_gateway_storage::ChannelModel)> = Vec::new();
         for (cm, channel) in &available_channels {
@@ -1329,6 +1465,12 @@ async fn proxy_route_and_forward(
                 ).await {
                     return Ok(resp);
                 }
+                let err = format!("No enabled channels for model '{}'", model_name);
+                dispatch_routing_failure_audit(
+                    &state, &request_id, &api_key, &client_requested_model, protocol,
+                    is_stream, &body, &request_path, 404, &err, routes,
+                ).await;
+                return Err(ApiError::NotFound(err));
             }
             return Err(ApiError::NotFound(format!("No enabled channels for model '{}'", model_name)));
         }
@@ -1639,35 +1781,48 @@ if status != 200 && status < 500 {
                 started_at: chrono::Utc::now(),
             });
 
-            // Dispatch a single AuditTask carrying the full failover history.
-            // 4xx is terminal — return immediately, no further candidates attempted.
-            let task = AuditTask {
-                request_id: request_id.clone(),
-                key_id: api_key.id.clone(),
-                user_id: api_key.created_by.clone(),
-                model_name: upstream_name.to_string(),
-                provider_id: provider_id.clone(),
-                protocol: proto,
-                stream: is_stream,
-                request_body: body.clone(),
-                response_bytes: error_body_str.into_bytes(),
-                status_code: status as i32,
-                latency_ms: start_total.elapsed().as_millis() as i64,
-                pricing_policy,
-                markup_ratio: channel_model.markup_ratio,
-                channel_id: Some(channel.channel_id.to_string()),
-                original_model: Some(client_requested_model.clone()),
-                upstream_model: if upstream_name != &model_name { Some(upstream_name.to_string()) } else { None },
-                model_override_reason: if upstream_name != &model_name { Some("channel_mapping".to_string()) } else { None },
-                request_path: Some(request_path.clone()),
-                upstream_url: Some(upstream_url.clone()),
-                request_headers: Some(request_headers_for_worker),
-                response_headers: Some(response_headers_for_worker),
-                routes: routes.clone(),
-            };
-            dispatch_audit_task(&state, task).await;
-
-            return Ok((StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY), error_body).into_response());
+            // 4xx semantics differ by call depth:
+            // - fallback_depth == 0 (entry call): 4xx is the final response to the
+            //   client. Dispatch audit, return Ok so the caller forwards the upstream
+            //   body verbatim. No other channels are tried for this model.
+            // - fallback_depth >= 1 (recursive call from try_model_fallback): the
+            //   4xx belongs to a single fallback model — other models in the chain
+            //   may still succeed. Skip audit (the outer call will dispatch with
+            //   the full routes history) and return Err so try_model_fallback can
+            //   try the next model.
+            if fallback_depth == 0 {
+                let task = AuditTask {
+                    request_id: request_id.clone(),
+                    key_id: api_key.id.clone(),
+                    user_id: api_key.created_by.clone(),
+                    model_name: upstream_name.to_string(),
+                    provider_id: provider_id.clone(),
+                    protocol: proto,
+                    stream: is_stream,
+                    request_body: body.clone(),
+                    response_bytes: error_body_str.into_bytes(),
+                    status_code: status as i32,
+                    latency_ms: start_total.elapsed().as_millis() as i64,
+                    pricing_policy,
+                    markup_ratio: channel_model.markup_ratio,
+                    channel_id: Some(channel.channel_id.to_string()),
+                    original_model: Some(client_requested_model.clone()),
+                    upstream_model: if upstream_name != &model_name { Some(upstream_name.to_string()) } else { None },
+                    model_override_reason: if upstream_name != &model_name { Some("channel_mapping".to_string()) } else { None },
+                    request_path: Some(request_path.clone()),
+                    upstream_url: Some(upstream_url.clone()),
+                    request_headers: Some(request_headers_for_worker),
+                    response_headers: Some(response_headers_for_worker),
+                    routes: routes.clone(),
+                };
+                dispatch_audit_task(&state, task).await;
+                return Ok((StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY), error_body).into_response());
+            } else {
+                return Err(ApiError::UpstreamError(
+                    status,
+                    format!("Upstream returned {} on fallback model '{}'", status, model_name),
+                ));
+            }
         }
 
         tracing::debug!("[PROXY] Upstream success response: status={}, is_stream={}", status, is_stream);
@@ -2240,6 +2395,41 @@ mod tests {
     }
 
     #[test]
+    fn sse_data_is_error_detects_data_only_error_payloads() {
+        // z.ai style: top-level error object, no `event: error` line
+        assert!(sse_data_is_error(
+            r#"{"error":{"code":"1302","message":"Insufficient balance"}}"#
+        ));
+        // plain-string error
+        assert!(sse_data_is_error(r#"{"error":"upstream boom"}"#));
+        // Anthropic data payload also carries a top-level error key
+        assert!(sse_data_is_error(
+            r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#
+        ));
+    }
+
+    #[test]
+    fn sse_data_is_error_ignores_normal_payloads() {
+        // null error field is not an error
+        assert!(!sse_data_is_error(r#"{"error":null,"id":"x"}"#));
+        // OpenAI chunk
+        assert!(!sse_data_is_error(
+            r#"{"id":"c1","object":"chat.completion.chunk","choices":[{"delta":{"content":"hi"}}]}"#
+        ));
+        // Anthropic events
+        assert!(!sse_data_is_error(
+            r#"{"type":"message_start","message":{"id":"msg_1"}}"#
+        ));
+        // Responses API created event (error nested under response — not top-level)
+        assert!(!sse_data_is_error(
+            r#"{"type":"response.created","response":{"id":"resp_1"}}"#
+        ));
+        // sentinel / non-JSON
+        assert!(!sse_data_is_error("[DONE]"));
+        assert!(!sse_data_is_error("not json"));
+    }
+
+    #[test]
     fn build_upstream_url_responses_strips_v1() {
         let url = build_upstream_url(
             "https://api.openai.com/v1",
@@ -2316,5 +2506,61 @@ mod tests {
         assert!(!valid_response_id("bad id"));
         assert!(!valid_response_id(""));
         assert!(!valid_response_id("a%20b"));
+    }
+
+    #[test]
+    fn routing_failure_audit_task_carries_status_and_route_history() {
+        let api_key = llm_gateway_storage::ApiKey {
+            id: "key-1".into(),
+            name: "k".into(),
+            key_hash: "hash".into(),
+            key_prefix: None,
+            rate_limit: None,
+            budget_monthly: None,
+            enabled: true,
+            created_by: Some("user-1".into()),
+            model_fallback_id: None,
+            created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+        };
+        let routes = vec![llm_gateway_storage::RouteAttempt {
+            model: "glm-5.1".into(),
+            channel_id: String::new(),
+            channel_name: None,
+            provider_id: String::new(),
+            status_code: 0,
+            error_message: Some("Model 'glm-5.1' not in registry".into()),
+            latency_ms: 0,
+            started_at: chrono::Utc::now(),
+        }];
+
+        let task = routing_failure_audit_task(
+            "req-1",
+            &api_key,
+            "glm-5.1",
+            ProxyProtocol::OpenAI,
+            false,
+            r#"{"model":"glm-5.1"}"#,
+            "/v1/chat/completions",
+            404,
+            "Model 'glm-5.1' not found",
+            &routes,
+        );
+
+        assert_eq!(task.status_code, 404);
+        assert_eq!(task.model_name, "glm-5.1");
+        assert_eq!(task.original_model.as_deref(), Some("glm-5.1"));
+        assert_eq!(task.key_id, "key-1");
+        assert_eq!(task.user_id.as_deref(), Some("user-1"));
+        assert!(task.channel_id.is_none());
+        assert_eq!(task.routes.len(), 1);
+        assert_eq!(
+            task.routes[0].error_message.as_deref(),
+            Some("Model 'glm-5.1' not in registry")
+        );
+        // The stored response body mirrors the error the client receives.
+        let body: serde_json::Value = serde_json::from_slice(&task.response_bytes).unwrap();
+        assert_eq!(body["error"]["message"], serde_json::json!("Model 'glm-5.1' not found"));
+        assert_eq!(body["error"]["type"], serde_json::json!(404));
     }
 }
