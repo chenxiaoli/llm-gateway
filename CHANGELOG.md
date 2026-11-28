@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.0] - 2026-11-28
+
+### Added
+- OpenAI Responses API proxying. `POST /v1/responses` is proxied through a new `openai_responses` protocol variant, alongside the aux endpoints `GET /v1/responses/{id}`, `DELETE /v1/responses/{id}` and `POST /v1/responses/{id}/cancel`. Response ids returned by the upstream are captured into a new `response_mappings` table so a follow-up aux call can be routed to the same channel that produced the response.
+- `PATCH /api/v1/admin/users/{id}/password` — an admin can reset the password of a managed user. The new password is validated for strength and re-hashed with bcrypt, and the target user's refresh token is cleared so previously issued sessions cannot mint new access tokens. Exposed in the Users page drawer as a "Change Password" action with a new-password / confirm modal.
+
+### Changed
+- Web console rebranded from TokenVis to tokenrouter, with a rebuilt landing page plus new Product, Features and Pricing pages on a shared marketing layout (header / footer / nav).
+- `POST /v1/responses` no longer injects `stream_options.include_usage` — the Responses API rejects that parameter. Usage is parsed from the response payload instead, with saturating subtraction when the reported cache-read tokens exceed the input tokens.
+
+### Fixed
+- Routing failures no longer vanish from the audit log. A request that could not be routed (model not in the registry, no enabled channel, all channels circuit-broken, missing provider) returned an error before any audit task was dispatched, so a 404 left nothing to debug against. A routing-failure audit row is now written carrying the status, the requested model and the accumulated route attempts that explain *why* routing failed. It is dispatched only for the outermost call, after the model-fallback chain was given its chance, so fallback attempts do not produce duplicate rows.
+- `GET /v1/models` now lists fallback aliases — models that have no channel of their own but are served by another model in the same fallback group of the calling key's fallback config. Such a model was previously invisible to clients, so it could not be requested at all even though the proxy would have served it.
+- SSE error payloads that arrive without an `event: error` line (z.ai style `data: {"error":{"code":"1302",...}}`) are now detected and recorded as 502 instead of a fake 200.
+- A fallback model that answers 4xx no longer ends the chain: the proxy continues with the next model in the fallback chain instead of returning that 4xx to the client.
+- Aux-endpoint calls only reach a response mapping owned by the caller's key, preventing cross-tenant access. Upstream body read failures are propagated as 502 instead of silently returning an empty body.
+
 ## [1.8.6] - 2026-07-14
 
 ### Fixed
