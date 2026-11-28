@@ -70,13 +70,21 @@ pub fn build_upstream_url(base_url: &str, request_path: &str, protocol: ProxyPro
 }
 
 impl ResolvedChannel {
-    /// Returns the upstream URL for the given protocol.
-    pub fn upstream_url(&self, request_path: &str, protocol: ProxyProtocol) -> String {
-        let base = match protocol {
+    /// The endpoint this channel exposes for the given protocol, if any.
+    pub fn endpoint_for(&self, protocol: ProxyProtocol) -> Option<&str> {
+        match protocol {
             ProxyProtocol::OpenAI | ProxyProtocol::OpenaiResponses => self.endpoint_openai.as_deref(),
             ProxyProtocol::Anthropic => self.endpoint_anthropic.as_deref(),
-        };
-        build_upstream_url(base.unwrap_or_default(), request_path, protocol)
+        }
+    }
+
+    /// Returns the upstream URL for the given protocol.
+    pub fn upstream_url(&self, request_path: &str, protocol: ProxyProtocol) -> String {
+        build_upstream_url(
+            self.endpoint_for(protocol).unwrap_or_default(),
+            request_path,
+            protocol,
+        )
     }
 }
 
@@ -527,7 +535,8 @@ async fn dispatch_audit_task(
 fn routing_failure_audit_task(
     request_id: &str,
     api_key: &llm_gateway_storage::ApiKey,
-    model_name: &str,
+    client_requested_model: &str,
+    served_model: Option<&str>,
     protocol: ProxyProtocol,
     is_stream: bool,
     body: &str,
@@ -551,7 +560,9 @@ fn routing_failure_audit_task(
         request_id: request_id.to_string(),
         key_id: api_key.id.clone(),
         user_id: api_key.created_by.clone(),
-        model_name: model_name.to_string(),
+        model_name: served_model
+            .unwrap_or(client_requested_model)
+            .to_string(),
         provider_id: String::new(),
         protocol: proto,
         stream: is_stream,
@@ -562,7 +573,7 @@ fn routing_failure_audit_task(
         pricing_policy: None,
         markup_ratio: 0,
         channel_id: None,
-        original_model: Some(model_name.to_string()),
+        original_model: Some(client_requested_model.to_string()),
         upstream_model: None,
         model_override_reason: None,
         request_path: Some(request_path.to_string()),
@@ -571,26 +582,6 @@ fn routing_failure_audit_task(
         response_headers: None,
         routes: routes.to_vec(),
     }
-}
-
-async fn dispatch_routing_failure_audit(
-    state: &Arc<AppState>,
-    request_id: &str,
-    api_key: &llm_gateway_storage::ApiKey,
-    model_name: &str,
-    protocol: ProxyProtocol,
-    is_stream: bool,
-    body: &str,
-    request_path: &str,
-    status_code: i32,
-    error_message: &str,
-    routes: &[llm_gateway_storage::RouteAttempt],
-) {
-    let task = routing_failure_audit_task(
-        request_id, api_key, model_name, protocol, is_stream, body, request_path,
-        status_code, error_message, routes,
-    );
-    dispatch_audit_task(state, task).await;
 }
 
 /// Parameters for SSE AuditTask construction
@@ -890,8 +881,173 @@ async fn process_sse_stream(
     dispatch_audit_task(&state, task).await;
 }
 
+// ─── Model fallback reporting ───────────────────────────────────────────────
+
+/// What happened to the model-fallback chain for a request.
+///
+/// The chain used to be invisible: a routing failure returned a bare 404 and
+/// the `routes` accumulator — which *did* contain every attempt — was dropped
+/// on the floor. The report keeps that information and surfaces it both in the
+/// audit row and in the client-facing error message.
+#[derive(Debug, Clone, Default)]
+pub struct FallbackReport {
+    /// Set when no fallback was attempted at all (nothing bound to the key,
+    /// no group for the requested model, or a group without other models).
+    pub skip_reason: Option<String>,
+    /// (fallback model, error message) for every candidate that was tried and
+    /// failed, in the order they were tried.
+    pub attempts: Vec<(String, String)>,
+}
+
+impl FallbackReport {
+    /// The outcome of the chain, as plain text: why it was skipped, or which
+    /// candidates were tried and how they failed.
+    pub fn details(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(reason) = &self.skip_reason {
+            parts.push(format!("fallback skipped: {}", reason));
+        }
+        if !self.attempts.is_empty() {
+            let tried = self.attempts
+                .iter()
+                .map(|(m, e)| format!("{} → {}", m, e))
+                .collect::<Vec<_>>()
+                .join("; ");
+            parts.push(format!("fallback tried: {}", tried));
+        }
+        parts.join(", ")
+    }
+
+    /// Suffix appended to the client-facing error message. The original
+    /// message is kept as the prefix so existing client-side matching on it
+    /// keeps working.
+    ///
+    /// This is *not* written into the audit `routes` chain: the chain lists
+    /// the attempts themselves, so a chain that stops at the routing miss is
+    /// the signal that the fallback chain was never entered.
+    pub fn describe(&self) -> String {
+        let details = self.details();
+        if details.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", details)
+        }
+    }
+}
+
+/// Normalize a model name for fallback matching: trim whitespace, lowercase.
+///
+/// The UI trims names on save, but configs created through the Management API
+/// can carry stray whitespace, and an exact match against `"glm-5.1 "` would
+/// silently disable the whole fallback chain.
+fn normalize_model_name(name: &str) -> String {
+    name.trim().to_lowercase()
+}
+
+/// Find the fallback group that contains the requested model.
+fn find_fallback_group<'a>(
+    config: &'a [llm_gateway_storage::ModelFallbackGroup],
+    requested_model: &str,
+) -> Option<&'a llm_gateway_storage::ModelFallbackGroup> {
+    let target = normalize_model_name(requested_model);
+    config
+        .iter()
+        .find(|g| g.models.iter().any(|m| normalize_model_name(m) == target))
+}
+
+/// Pick the fallback candidates of a group: every model except the requested
+/// one, ordered by ascending priority.
+///
+/// `priorities` is positional — it pairs with `models` by index. The previous
+/// implementation used `models.iter().zip(priorities.iter())`, and `zip`
+/// truncates to the shorter side: a group whose `priorities` array was
+/// shorter than its `models` array silently lost its trailing models, so the
+/// fallback target could disappear with no error and no log line. Missing
+/// priorities now default to `index + 1`, i.e. they are tried after every
+/// explicitly prioritized model.
+fn select_fallback_candidates(
+    group: &llm_gateway_storage::ModelFallbackGroup,
+    requested_model: &str,
+) -> Vec<(String, i32)> {
+    let target = normalize_model_name(requested_model);
+    let mut candidates: Vec<(String, i32)> = group
+        .models
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| normalize_model_name(m) != target)
+        .map(|(i, m)| {
+            let priority = group.priorities.get(i).copied().unwrap_or(i as i32 + 1);
+            (m.trim().to_string(), priority)
+        })
+        .collect();
+    candidates.sort_by_key(|(_, p)| *p);
+    candidates
+}
+
+/// A candidate's upstream error, kept so it can be returned to the client
+/// verbatim if the whole chain (channels + fallback) fails.
+struct ClientError {
+    status: u16,
+    body: axum::body::Bytes,
+    /// The route attempt this error produced (already recorded in `routes`).
+    attempt: llm_gateway_storage::RouteAttempt,
+    /// The upstream's response headers (recorded in the audit row).
+    response_headers: String,
+}
+
+/// The innermost cause of an error — e.g. "operation timed out" for a reqwest
+/// timeout, whose own message is only "error sending request for url (...)".
+fn error_root_cause(err: &(dyn std::error::Error + 'static)) -> String {
+    let mut cause = err.source();
+    let mut last = err.to_string();
+    while let Some(e) = cause {
+        last = e.to_string();
+        cause = e.source();
+    }
+    last
+}
+
+/// Whether a fallback candidate's response counts as "served".
+///
+/// Only a 200 counts. A candidate that answers with 4xx/5xx (or any other
+/// status) is a failed attempt: the chain keeps walking instead of handing
+/// the client the first error it runs into.
+fn is_served_response(status: StatusCode) -> bool {
+    status == StatusCode::OK
+}
+
+/// Context suffix for a routing entry recorded inside a fallback attempt.
+///
+/// The audit `routes` chain lists the attempts themselves — no synthetic
+/// "fallback skipped" entry is added — so an entry recorded while serving a
+/// fallback attempt names the model the client originally asked for.
+fn attempt_context(fallback_depth: u32, client_requested_model: &str) -> String {
+    if fallback_depth > 0 {
+        format!(" (fallback for '{}')", client_requested_model)
+    } else {
+        String::new()
+    }
+}
+
+/// Why the served model differs from the client's request: a model-fallback
+/// substitution, or a channel-level upstream alias.
+fn resolve_override_reason(
+    client_requested_model: &str,
+    model_name: &str,
+    upstream_name: &str,
+) -> Option<String> {
+    if !client_requested_model.trim().eq_ignore_ascii_case(model_name.trim()) {
+        Some("model_fallback".to_string())
+    } else if upstream_name != model_name {
+        Some("channel_mapping".to_string())
+    } else {
+        None
+    }
+}
+
 /// Try fallback models when the initial model fails to route.
-/// Returns Some(response) if a fallback succeeded, None if no fallback available.
+/// Returns `Some(response)` if a fallback succeeded, `None` otherwise, plus a
+/// report describing what the chain did (skipped / which candidates failed).
 /// Recurses into `proxy_route_and_forward` (not `proxy_inner`) so auth/balance/role
 /// are not re-run on each attempt.
 fn try_model_fallback<'a>(
@@ -906,49 +1062,66 @@ fn try_model_fallback<'a>(
     protocol: ProxyProtocol,
     request_path: &'a str,
     routes: &'a mut Vec<llm_gateway_storage::RouteAttempt>,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<axum::response::Response>> + Send + 'a>> {
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = (Option<axum::response::Response>, FallbackReport)> + Send + 'a>> {
     Box::pin(async move {
+        let mut report = FallbackReport::default();
+
         let fallback_id = match api_key.model_fallback_id.as_ref() {
             Some(id) => id,
             None => {
-                tracing::debug!("[PROXY] No model_fallback_id on API key '{}' — fallback skipped", api_key.id);
-                return None;
+                let reason = format!(
+                    "API key '{}' has no model_fallback_id bound",
+                    api_key.id
+                );
+                tracing::info!("[PROXY] {} — fallback skipped", reason);
+                report.skip_reason = Some(reason);
+                return (None, report);
             }
         };
         let fallback_config = match state.storage.get_model_fallback(fallback_id).await {
             Ok(Some(c)) => c,
             Ok(None) => {
-                tracing::warn!("[PROXY] model_fallback_id '{}' not found in DB — fallback skipped", fallback_id);
-                return None;
+                let reason = format!(
+                    "model_fallback_id '{}' not found in DB (deleted?)",
+                    fallback_id
+                );
+                tracing::warn!("[PROXY] {} — fallback skipped", reason);
+                report.skip_reason = Some(reason);
+                return (None, report);
             }
             Err(e) => {
-                tracing::warn!("[PROXY] Failed to load model_fallback_id '{}': {:?} — fallback skipped", fallback_id, e);
-                return None;
+                let reason = format!("failed to load model_fallback_id '{}': {:?}", fallback_id, e);
+                tracing::warn!("[PROXY] {} — fallback skipped", reason);
+                report.skip_reason = Some(reason);
+                return (None, report);
             }
         };
-        let model_lower = client_requested_model.to_lowercase();
 
-        let group = match fallback_config.config.iter().find(|g| {
-            g.models.iter().any(|m| m.to_lowercase() == model_lower)
-        }) {
+        let group = match find_fallback_group(&fallback_config.config, client_requested_model) {
             Some(g) => g,
             None => {
-                tracing::debug!(
-                    "[PROXY] No fallback group contains model '{}' (config '{}' has {} groups) — fallback skipped",
-                    client_requested_model, fallback_config.name, fallback_config.config.len()
+                let reason = format!(
+                    "no fallback group contains model '{}' (config '{}' has {} groups)",
+                    client_requested_model,
+                    fallback_config.name,
+                    fallback_config.config.len()
                 );
-                return None;
+                tracing::info!("[PROXY] {} — fallback skipped", reason);
+                report.skip_reason = Some(reason);
+                return (None, report);
             }
         };
 
-        let mut fallbacks: Vec<(&String, i32)> = group
-            .models
-            .iter()
-            .zip(group.priorities.iter())
-            .filter(|(m, _)| m.to_lowercase() != model_lower)
-            .map(|(m, p)| (m, *p))
-            .collect();
-        fallbacks.sort_by_key(|(_, p)| *p);
+        let fallbacks = select_fallback_candidates(group, client_requested_model);
+        if fallbacks.is_empty() {
+            let reason = format!(
+                "fallback group for model '{}' has no other model to fall back to",
+                client_requested_model
+            );
+            tracing::info!("[PROXY] {} — fallback skipped", reason);
+            report.skip_reason = Some(reason);
+            return (None, report);
+        }
 
         for (fallback_model, _) in fallbacks {
             tracing::info!("[PROXY] Trying fallback model '{}' for failed '{}'", fallback_model, client_requested_model);
@@ -960,8 +1133,10 @@ fn try_model_fallback<'a>(
                 let req_json: serde_json::Value = match serde_json::from_str(body) {
                     Ok(v) => v,
                     Err(e) => {
-                        tracing::warn!("[PROXY] Failed to parse request body for fallback: {} — fallback skipped", e);
-                        return None;
+                        let reason = format!("failed to parse request body for fallback: {}", e);
+                        tracing::warn!("[PROXY] {} — fallback skipped", reason);
+                        report.skip_reason = Some(reason);
+                        return (None, report);
                     }
                 };
                 let mut modified = req_json;
@@ -994,18 +1169,157 @@ fn try_model_fallback<'a>(
 
             match result {
                 Ok(response) => {
+                    // A candidate that answers with an error status is a failed
+                    // attempt, not a success: keep walking the chain instead of
+                    // handing the client the first error we run into.
+                    let status = response.status();
+                    if !is_served_response(status) {
+                        tracing::warn!(
+                            "[PROXY] Fallback '{}' failed: upstream returned {}",
+                            fallback_model,
+                            status
+                        );
+                        report.attempts.push((
+                            fallback_model.clone(),
+                            format!("upstream returned {}", status),
+                        ));
+                        continue;
+                    }
                     tracing::info!("[PROXY] Fallback to '{}' succeeded", fallback_model);
-                    return Some(response);
+                    return (Some(response), report);
                 }
                 Err(e) => {
-                    tracing::warn!("[PROXY] Fallback '{}' failed: {:?}", fallback_model, e);
+                    tracing::warn!("[PROXY] Fallback '{}' failed: {}", fallback_model, e.message());
+                    report.attempts.push((fallback_model, e.message()));
                     continue;
                 }
             }
         }
 
-        None
+        (None, report)
     })
+}
+
+/// Context needed to record a routing-level failure (unknown model, no
+/// enabled channel) — the request identity plus the fallback chain state.
+struct RoutingFailureCtx<'a> {
+    state: &'a Arc<AppState>,
+    headers: &'a HeaderMap,
+    body: &'a str,
+    client_requested_model: &'a str,
+    api_key: &'a llm_gateway_storage::ApiKey,
+    request_user_id: &'a Option<String>,
+    request_is_admin: bool,
+    request_id: &'a str,
+    protocol: ProxyProtocol,
+    request_path: &'a str,
+    fallback_depth: u32,
+    is_stream: bool,
+    /// Start of the whole request (top-level call), used for the audit latency.
+    request_start: Instant,
+}
+
+/// Handle a routing-level failure.
+///
+/// Order of operations:
+///   1. try the fallback chain (top level only — a fallback attempt must not
+///      re-trigger a fallback);
+///   2. dispatch an audit row — routing failures used to produce **no** audit
+///      row at all, which is why a misconfigured fallback chain looked like
+///      "the gateway ignored my config". The row carries the `routes` chain,
+///      which is a pure attempt log: if the chain stops at the routing miss,
+///      the fallback chain was never entered;
+///   3. return the original 404, with the fallback outcome appended so the
+///      client can see why the request could not be served.
+async fn fail_routing(
+    ctx: &RoutingFailureCtx<'_>,
+    routes: &mut Vec<llm_gateway_storage::RouteAttempt>,
+    base_message: String,
+    served_model: Option<&str>,
+) -> Result<axum::response::Response, ApiError> {
+    let mut report = FallbackReport::default();
+
+    if ctx.fallback_depth == 0 {
+        let (response, r) = try_model_fallback(
+            ctx.state,
+            ctx.headers,
+            ctx.body,
+            ctx.client_requested_model,
+            ctx.api_key,
+            ctx.request_user_id,
+            ctx.request_is_admin,
+            ctx.request_id,
+            ctx.protocol,
+            ctx.request_path,
+            routes,
+        )
+        .await;
+        report = r;
+        if let Some(response) = response {
+            return Ok(response);
+        }
+
+        // No synthetic entry is added to `routes` here: the chain already
+        // lists every attempt that was made (the routing miss, and one entry
+        // per fallback candidate). If the chain stops at the routing miss,
+        // the fallback chain was never entered — that is visible at a glance.
+
+        dispatch_routing_failure_audit(
+            ctx,
+            routes,
+            &format!("{}{}", base_message, report.describe()),
+            served_model,
+        )
+        .await;
+    }
+    Err(ApiError::NotFound(format!("{}{}", base_message, report.describe())))
+}
+
+/// Dispatch the audit row for a routing-level failure.
+///
+/// The row carries the full `routes` chain — every routing miss and every
+/// fallback attempt — so the fallback behaviour becomes visible in the admin
+/// Logs page instead of only in the (debug-level) log stream.
+async fn dispatch_routing_failure_audit(
+    ctx: &RoutingFailureCtx<'_>,
+    routes: &[llm_gateway_storage::RouteAttempt],
+    error_message: &str,
+    served_model: Option<&str>,
+) {
+    let mut task = routing_failure_audit_task(
+        ctx.request_id,
+        ctx.api_key,
+        ctx.client_requested_model,
+        served_model,
+        ctx.protocol,
+        ctx.is_stream,
+        ctx.body,
+        ctx.request_path,
+        StatusCode::NOT_FOUND.as_u16() as i32,
+        error_message,
+        routes,
+    );
+    task.latency_ms = ctx.request_start.elapsed().as_millis() as i64;
+    task.request_headers = Some(build_request_headers_json(ctx.headers));
+    dispatch_audit_task(ctx.state, task).await;
+}
+
+/// Build the request-headers JSON recorded in the audit row (forwarded
+/// headers only — sensitive and `x-forwarded-*` headers are excluded).
+fn build_request_headers_json(headers: &HeaderMap) -> String {
+    let mut map = serde_json::Map::new();
+    for (name, value) in headers.iter() {
+        match name.as_str() {
+            "host" | "authorization" | "content-length" | "x-api-key" | "api-key" => continue,
+            _ if name.as_str().to_lowercase().starts_with("x-forwarded-") => continue,
+            _ => {
+                if let Ok(v) = value.to_str() {
+                    map.insert(name.to_string(), serde_json::Value::String(v.to_string()));
+                }
+            }
+        }
+    }
+    serde_json::to_string(&map).unwrap_or_else(|_| "{}".to_string())
 }
 
 /// HTTP handler entry point. Runs once-per-request work (auth, balance check,
@@ -1031,6 +1345,33 @@ async fn proxy_inner(
 
     if !api_key.enabled {
         return Err(ApiError::Forbidden);
+    }
+
+    // === Step 1.5: Rate-limit check ===
+    // `api_keys.rate_limit` is the per-key RPM limit. It was never enforced:
+    // the limiter was built and put into the app state, but nothing ever
+    // called it — and because the column is an INTEGER, a key with a limit
+    // set could not even be loaded (see the storage layer).
+    //
+    // The limiter is in-memory and per gateway process, so the effective
+    // limit is `rate_limit × number of gateway replicas`. The bucket is
+    // per key, with the model dimension collapsed so the limit applies to
+    // every model the key may call.
+    if let Some(rpm) = api_key.rate_limit {
+        let allowed = state
+            .rate_limiter
+            .check_and_increment(&api_key.id, "", Some(rpm), None, None)
+            .await;
+        if !allowed {
+            tracing::warn!(
+                "[PROXY] Rate limit exceeded for key '{}' ({} rpm)",
+                api_key.id,
+                rpm
+            );
+            return Err(ApiError::RateLimited {
+                retry_after_secs: state.system_info.rate_limit_window_secs,
+            });
+        }
     }
 
     // === Step 2: Balance check ===
@@ -1155,6 +1496,10 @@ async fn proxy_route_and_forward(
     routes: &mut Vec<llm_gateway_storage::RouteAttempt>,
     fallback_depth: u32,
 ) -> Result<axum::response::Response, ApiError> {
+    // Total request latency — stamped here so routing-level failures (which
+    // return before the failover loop) report the full request duration.
+    let start_total = Instant::now();
+
     // === Parse model (req_json is parsed by the caller and moved in) ===
     let model_name = req_json
         .get("model")
@@ -1181,6 +1526,34 @@ async fn proxy_route_and_forward(
         .and_then(|s| s.as_bool())
         .unwrap_or(false);
 
+    // Context shared by every routing-level failure path (unknown model, no
+    // enabled channel): it carries the fallback chain state and the audit
+    // identity so a routing failure is recorded instead of vanishing.
+    let failure_ctx = RoutingFailureCtx {
+        state: &state,
+        headers: &headers,
+        body: &body,
+        client_requested_model: &client_requested_model,
+        api_key: &api_key,
+        request_user_id: &request_user_id,
+        request_is_admin,
+        request_id: &request_id,
+        protocol,
+        request_path: &request_path,
+        fallback_depth,
+        is_stream,
+        request_start: start_total,
+    };
+
+    // Inside a fallback attempt every routing entry records which model the
+    // client actually asked for, so the audit `routes` chain reads as a
+    // complete story:
+    //   "Model 'glm-5.1' not in registry"
+    //   "Model 'minimax-m3.1-flash' not in registry (fallback for 'glm-5.1')"
+    // A chain that stops at the first entry means the fallback chain was
+    // never entered.
+    let attempt_ctx = attempt_context(fallback_depth, &client_requested_model);
+
     let model_entry = match models
         .iter()
         .find(|m| m.model.name.to_lowercase() == model_name.to_lowercase())
@@ -1194,27 +1567,17 @@ async fn proxy_route_and_forward(
                 channel_name: None,
                 provider_id: String::new(),
                 status_code: 0,
-                error_message: Some(format!("Model '{}' not in registry", model_name)),
+                error_message: Some(format!("Model '{}' not in registry{}", model_name, attempt_ctx)),
                 latency_ms: 0,
                 started_at: chrono::Utc::now(),
             });
-            if fallback_depth == 0 {
-                if let Some(resp) = try_model_fallback(
-                    &state, &headers, &body, &client_requested_model, &api_key,
-                    &request_user_id, request_is_admin, &request_id,
-                    protocol, &request_path,
-                    routes,
-                ).await {
-                    return Ok(resp);
-                }
-                let err = format!("Model '{}' not found", model_name);
-                dispatch_routing_failure_audit(
-                    &state, &request_id, &api_key, &client_requested_model, protocol,
-                    is_stream, &body, &request_path, 404, &err, routes,
-                ).await;
-                return Err(ApiError::NotFound(err));
-            }
-            return Err(ApiError::NotFound(format!("Model '{}' not found", model_name)));
+            return fail_routing(
+                &failure_ctx,
+                routes,
+                format!("Model '{}' not found", model_name),
+                None,
+            )
+            .await;
         }
     };
 
@@ -1254,27 +1617,17 @@ async fn proxy_route_and_forward(
                 channel_name: None,
                 provider_id: String::new(),
                 status_code: 0,
-                error_message: Some(format!("No enabled channels for model '{}' (cache empty)", model_name)),
+                error_message: Some(format!("No enabled channels for model '{}' (cache empty){}", model_name, attempt_ctx)),
                 latency_ms: 0,
                 started_at: chrono::Utc::now(),
             });
-            if fallback_depth == 0 {
-                if let Some(resp) = try_model_fallback(
-                    &state, &headers, &body, &client_requested_model, &api_key,
-                    &request_user_id, request_is_admin, &request_id,
-                    protocol, &request_path,
-                    routes,
-                ).await {
-                    return Ok(resp);
-                }
-                let err = format!("No enabled channels for model '{}'", model_name);
-                dispatch_routing_failure_audit(
-                    &state, &request_id, &api_key, &client_requested_model, protocol,
-                    is_stream, &body, &request_path, 404, &err, routes,
-                ).await;
-                return Err(ApiError::NotFound(err));
-            }
-            return Err(ApiError::NotFound(format!("No enabled channels for model '{}'", model_name)));
+            return fail_routing(
+                &failure_ctx,
+                routes,
+                format!("No enabled channels for model '{}'", model_name),
+                Some(&model_name),
+            )
+            .await;
         }
         // Apply user-group routing filter
         if let Some(ref user_id) = request_user_id {
@@ -1347,59 +1700,44 @@ async fn proxy_route_and_forward(
                 channel_name: None,
                 provider_id: String::new(),
                 status_code: 0,
-                error_message: Some(format!("No enabled channels for model '{}' (DB routing empty)", model_name)),
+                error_message: Some(format!("No enabled channels for model '{}' (DB routing empty){}", model_name, attempt_ctx)),
                 latency_ms: 0,
                 started_at: chrono::Utc::now(),
             });
-            if fallback_depth == 0 {
-                if let Some(resp) = try_model_fallback(
-                    &state, &headers, &body, &client_requested_model, &api_key,
-                    &request_user_id, request_is_admin, &request_id,
-                    protocol, &request_path,
-                    routes,
-                ).await {
-                    return Ok(resp);
-                }
-                let err = format!("No enabled channels for model '{}'", model_name);
-                dispatch_routing_failure_audit(
-                    &state, &request_id, &api_key, &client_requested_model, protocol,
-                    is_stream, &body, &request_path, 404, &err, routes,
-                ).await;
-                return Err(ApiError::NotFound(err));
-            }
-            return Err(ApiError::NotFound(format!("No enabled channels for model '{}'", model_name)));
+            return fail_routing(
+                &failure_ctx,
+                routes,
+                format!("No enabled channels for model '{}'", model_name),
+                Some(&model_name),
+            )
+            .await;
         }
-
-        let provider_id = available_channels[0].1.provider_id.as_str();
-        let provider = match state
-            .storage
-            .get_provider(provider_id)
-            .await
-            .map_err(|e| ApiError::Internal(e.to_string()))? {
-            Some(p) => p,
-            None => {
-                if fallback_depth == 0 {
-                    if let Some(resp) = try_model_fallback(
-                        &state, &headers, &body, &client_requested_model, &api_key,
-                        &request_user_id, request_is_admin, &request_id,
-                        protocol, &request_path,
-                        routes,
-                    ).await {
-                        return Ok(resp);
-                    }
-                    let err = format!("Provider '{}' not found", provider_id);
-                    dispatch_routing_failure_audit(
-                        &state, &request_id, &api_key, &client_requested_model, protocol,
-                        is_stream, &body, &request_path, 404, &err, routes,
-                    ).await;
-                    return Err(ApiError::NotFound(err));
-                }
-                return Err(ApiError::NotFound(format!("Provider '{}' not found", provider_id)));
-            }
-        };
 
         let mut candidates: Vec<(ResolvedChannel, llm_gateway_storage::ChannelModel)> = Vec::new();
         for (cm, channel) in &available_channels {
+            // Each channel has its own provider, so the endpoint and the proxy
+            // settings must be resolved per channel. Resolving the provider
+            // once (from the first channel) sent every candidate — including
+            // the fallback models — to the first channel's provider, with the
+            // first channel's credentials.
+            let provider = match state.storage.get_provider(&channel.provider_id).await {
+                Ok(Some(p)) => p,
+                Ok(None) => {
+                    tracing::warn!(
+                        "[PROXY] Provider '{}' not found for channel '{}' — channel skipped",
+                        channel.provider_id, channel.name
+                    );
+                    continue;
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        "[PROXY] Failed to load provider '{}' for channel '{}': {} — channel skipped",
+                        channel.provider_id, channel.name, e
+                    );
+                    continue;
+                }
+            };
+
             let endpoints: serde_json::Value = provider
                 .endpoints
                 .as_ref()
@@ -1452,27 +1790,17 @@ async fn proxy_route_and_forward(
                 channel_name: None,
                 provider_id: String::new(),
                 status_code: 0,
-                error_message: Some(format!("No enabled channels for model '{}' (all circuit-broken)", model_name)),
+                error_message: Some(format!("No enabled channels for model '{}' (all circuit-broken){}", model_name, attempt_ctx)),
                 latency_ms: 0,
                 started_at: chrono::Utc::now(),
             });
-            if fallback_depth == 0 {
-                if let Some(resp) = try_model_fallback(
-                    &state, &headers, &body, &client_requested_model, &api_key,
-                    &request_user_id, request_is_admin, &request_id,
-                    protocol, &request_path,
-                    routes,
-                ).await {
-                    return Ok(resp);
-                }
-                let err = format!("No enabled channels for model '{}'", model_name);
-                dispatch_routing_failure_audit(
-                    &state, &request_id, &api_key, &client_requested_model, protocol,
-                    is_stream, &body, &request_path, 404, &err, routes,
-                ).await;
-                return Err(ApiError::NotFound(err));
-            }
-            return Err(ApiError::NotFound(format!("No enabled channels for model '{}'", model_name)));
+            return fail_routing(
+                &failure_ctx,
+                routes,
+                format!("No enabled channels for model '{}'", model_name),
+                Some(&model_name),
+            )
+            .await;
         }
         candidates
     };
@@ -1484,16 +1812,35 @@ async fn proxy_route_and_forward(
         .map(|(c, _)| c.provider_id.clone())
         .ok_or_else(|| ApiError::Internal("No channels available".to_string()))?;
 
-    let default_client = reqwest::Client::new();
+    // The upstream timeout comes from the configuration (`[upstream]
+    // timeout_secs`). It used to never be applied to the upstream request, so
+    // a hanging upstream hung the request forever — and the fallback chain,
+    // which exists for exactly that case, never got a chance to run.
+    let upstream_timeout = Duration::from_secs(state.system_info.upstream_timeout_secs.max(1));
+    let default_client = reqwest::Client::builder()
+        .timeout(upstream_timeout)
+        .build()
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
     let mut last_error = String::new();
+
+    // The upstream error of the most recent 4xx attempt. A 4xx means "this
+    // channel cannot serve this model" — it does not mean "this model is
+    // unavailable": the remaining channels of the same model get their turn
+    // first, and only when they are all exhausted is the model considered
+    // unavailable (and the fallback chain, if any, takes over).
+    //
+    // The error is kept so it can be handed to the client verbatim if the
+    // fallback chain also fails — the upstream's status code and body are
+    // the client's answer, not a synthesized 502.
+    let mut last_client_error: Option<ClientError> = None;
 
     // === Route with failover ===
     // `routes` is threaded in by the caller (proxy_inner allocates one Vec per
     // HTTP request; try_model_fallback passes the same Vec down through each
     // recursive fallback attempt) so that the single AuditTask dispatched at
     // the top of the chain sees every attempt — including fallbacks — in order.
-    let start_total = Instant::now();
-
+    // `start_total` is stamped at the top of this function (see above) so the
+    // latency reported for a routing-level failure covers the whole request.
     for (channel, channel_model) in &routing_candidates {
         // Use upstream_model_name if provided, otherwise use the model name from request
         let upstream_name = channel_model.upstream_model_name.as_deref().unwrap_or(&model_name);
@@ -1511,13 +1858,46 @@ async fn proxy_route_and_forward(
 
         let upstream_url = channel.upstream_url(&request_path, protocol);
 
+        // A provider that only exposes one protocol cannot serve the other
+        // one. Say so plainly — building the URL without a base used to fail
+        // later with reqwest's "relative URL without a base".
+        if channel.endpoint_for(protocol).is_none() {
+            let error_msg = format!(
+                "Provider '{}' has no '{}' endpoint for channel '{}'",
+                channel.provider_id,
+                match protocol {
+                    ProxyProtocol::OpenAI => "openai",
+                    ProxyProtocol::Anthropic => "anthropic",
+                    ProxyProtocol::OpenaiResponses => "openai",
+                },
+                channel.name
+            );
+            tracing::warn!("[PROXY] {}", error_msg);
+            last_error = error_msg.clone();
+            routes.push(llm_gateway_storage::RouteAttempt {
+                model: upstream_name.to_string(),
+                channel_id: channel.channel_id.to_string(),
+                channel_name: Some(channel.name.clone()),
+                provider_id: channel.provider_id.clone(),
+                status_code: 0,
+                error_message: Some(error_msg),
+                latency_ms: 0,
+                started_at: chrono::Utc::now(),
+            });
+            continue;
+        }
+
         tracing::debug!("[PROXY] Upstream URL: {} -> {}", request_path, upstream_url);
         let proxy_build_start = Instant::now();
         let client: reqwest::Client = match &channel.proxy_url {
             Some(proxy_url) => {
                 match reqwest::Proxy::all(proxy_url) {
                     Ok(proxy) => {
-                        match reqwest::Client::builder().proxy(proxy).build() {
+                        match reqwest::Client::builder()
+                            .proxy(proxy)
+                            .timeout(upstream_timeout)
+                            .build()
+                        {
                             Ok(c) => c,
                             Err(e) => {
                                 let proxy_build_latency_ms = proxy_build_start.elapsed().as_millis() as i64;
@@ -1612,7 +1992,16 @@ async fn proxy_route_and_forward(
             Ok(r) => r,
             Err(e) => {
                 let latency_ms = start.elapsed().as_millis() as i64;
-                let error_msg = format!("Connection error on channel '{}': {}", channel.name, e);
+                // Include the root cause: reqwest's own message only says
+                // "error sending request for url (...)", which hides whether
+                // the upstream refused the connection or the request timed
+                // out — the two need different reactions.
+                let error_msg = format!(
+                    "Connection error on channel '{}': {} ({})",
+                    channel.name,
+                    e,
+                    error_root_cause(&e)
+                );
                 last_error = error_msg.clone();
 
                 // Record this failed attempt for the audit row. The single AuditTask
@@ -1716,41 +2105,6 @@ if status != 200 && status < 500 {
                 serde_json::to_string(&map).unwrap_or_else(|_| "{}".to_string())
             };
 
-            // Build request headers JSON (for audit log — only forwarded headers, exclude sensitive ones and x-forwarded-*)
-            let request_headers_for_worker: String = {
-                let mut map = serde_json::Map::new();
-                for (name, value) in headers.iter() {
-                    match name.as_str() {
-                        "host" | "authorization" | "content-length" | "x-api-key" | "api-key" => continue,
-                        _ if name.as_str().to_lowercase().starts_with("x-forwarded-") => continue,
-                        _ => {
-                            if let Ok(v) = value.to_str() {
-                                map.insert(name.to_string(), serde_json::Value::String(v.to_string()));
-                            }
-                        }
-                    }
-                }
-                serde_json::to_string(&map).unwrap_or_else(|_| "{}".to_string())
-            };
-
-            let proto = match protocol {
-                ProxyProtocol::OpenAI => Protocol::Openai,
-                ProxyProtocol::Anthropic => Protocol::Anthropic,
-                ProxyProtocol::OpenaiResponses => Protocol::OpenaiResponses,
-            };
-
-            let pricing_policy = {
-                let policy_id = channel_model.pricing_policy_id.as_deref()
-                    .or(model_entry.model.pricing_policy_id.as_deref());
-                match policy_id {
-                    Some(id) => {
-                        state.storage.get_pricing_policy(id).await
-                            .map_err(|e| ApiError::Internal(e.to_string()))?
-                    }
-                    None => None,
-                }
-            };
-
             // Get raw bytes and try to decompress gzip if needed
             let error_body = resp.bytes().await.unwrap_or_default();
             let error_body_str = if error_body.len() >= 2 && error_body[0] == 0x1F && error_body[1] == 0x8B {
@@ -1758,9 +2112,10 @@ if status != 200 && status < 500 {
                 use std::io::Read;
                 let mut decoder = flate2::read::GzDecoder::new(&error_body[..]);
                 let mut decompressed = String::new();
-                match decoder.read_to_string(&mut decompressed) {
-                    Ok(_) => decompressed,
-                    Err(_) => String::from_utf8_lossy(&error_body).into_owned(),
+                if let Ok(_) = decoder.read_to_string(&mut decompressed) {
+                    decompressed
+                } else {
+                    String::from_utf8_lossy(&error_body).into_owned()
                 }
             } else {
                 String::from_utf8_lossy(&error_body).into_owned()
@@ -1770,7 +2125,7 @@ if status != 200 && status < 500 {
             tracing::debug!("[PROXY] Upstream error response: status={}, body_len={}", status, error_body_str.len());
 
             // Record this 4xx attempt in the routes array.
-            routes.push(llm_gateway_storage::RouteAttempt {
+            let attempt = llm_gateway_storage::RouteAttempt {
                 model: upstream_name.to_string(),
                 channel_id: channel.channel_id.to_string(),
                 channel_name: Some(channel.name.clone()),
@@ -1779,70 +2134,32 @@ if status != 200 && status < 500 {
                 error_message: Some(error_body_str.clone()),
                 latency_ms,
                 started_at: chrono::Utc::now(),
+            };
+            routes.push(attempt.clone());
+
+            // The upstream rejected the request on *this* channel. That does
+            // not make the model unavailable yet — the remaining channels of
+            // the same model get their turn first. Only when they are all
+            // exhausted is the model considered unavailable, and only then
+            // does the fallback chain (if the key has one) take over.
+            //
+            // The error is kept so it can be handed to the client verbatim if
+            // the fallback chain fails too.
+            last_error = format!("Upstream error {} on channel '{}'", status, channel.name);
+            last_client_error = Some(ClientError {
+                status,
+                body: error_body,
+                attempt,
+                response_headers: response_headers_for_worker,
             });
 
-            // 4xx semantics differ by call depth:
-            // - fallback_depth == 0 (entry call): 4xx is the final response to the
-            //   client. Dispatch audit, return Ok so the caller forwards the upstream
-            //   body verbatim. No other channels are tried for this model.
-            // - fallback_depth >= 1 (recursive call from try_model_fallback): the
-            //   4xx belongs to a single fallback model — other models in the chain
-            //   may still succeed. Skip audit (the outer call will dispatch with
-            //   the full routes history) and return Err so try_model_fallback can
-            //   try the next model.
-            if fallback_depth == 0 {
-                let task = AuditTask {
-                    request_id: request_id.clone(),
-                    key_id: api_key.id.clone(),
-                    user_id: api_key.created_by.clone(),
-                    model_name: upstream_name.to_string(),
-                    provider_id: provider_id.clone(),
-                    protocol: proto,
-                    stream: is_stream,
-                    request_body: body.clone(),
-                    response_bytes: error_body_str.into_bytes(),
-                    status_code: status as i32,
-                    latency_ms: start_total.elapsed().as_millis() as i64,
-                    pricing_policy,
-                    markup_ratio: channel_model.markup_ratio,
-                    channel_id: Some(channel.channel_id.to_string()),
-                    original_model: Some(client_requested_model.clone()),
-                    upstream_model: if upstream_name != &model_name { Some(upstream_name.to_string()) } else { None },
-                    model_override_reason: if upstream_name != &model_name { Some("channel_mapping".to_string()) } else { None },
-                    request_path: Some(request_path.clone()),
-                    upstream_url: Some(upstream_url.clone()),
-                    request_headers: Some(request_headers_for_worker),
-                    response_headers: Some(response_headers_for_worker),
-                    routes: routes.clone(),
-                };
-                dispatch_audit_task(&state, task).await;
-                return Ok((StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY), error_body).into_response());
-            } else {
-                return Err(ApiError::UpstreamError(
-                    status,
-                    format!("Upstream returned {} on fallback model '{}'", status, model_name),
-                ));
-            }
+            continue;
         }
 
         tracing::debug!("[PROXY] Upstream success response: status={}, is_stream={}", status, is_stream);
 
         // Build request headers JSON (for audit log — only forwarded headers, exclude sensitive ones and x-forwarded-*)
-        let request_headers_for_worker: String = {
-            let mut map = serde_json::Map::new();
-            for (name, value) in headers.iter() {
-                match name.as_str() {
-                    "host" | "authorization" | "content-length" | "x-api-key" | "api-key" => continue,
-                    _ if name.as_str().to_lowercase().starts_with("x-forwarded-") => continue,
-                    _ => {
-                        if let Ok(v) = value.to_str() {
-                            map.insert(name.to_string(), serde_json::Value::String(v.to_string()));
-                        }
-                    }
-                }
-            }
-            serde_json::to_string(&map).unwrap_or_else(|_| "{}".to_string())
-        };
+        let request_headers_for_worker = build_request_headers_json(&headers);
 
         // === Handle streaming: SSE passthrough with mpsc channel architecture ===
         if is_stream {
@@ -1882,7 +2199,7 @@ if status != 200 && status < 500 {
                 key_id: api_key.id.clone(),
                 user_id: api_key.created_by.clone(),
                 model_name: upstream_name.to_string(),
-                provider_id: provider_id.clone(),
+                provider_id: channel.provider_id.clone(),
                 protocol: proto,
                 request_body: body.clone(),
                 pricing_policy,
@@ -1890,7 +2207,7 @@ if status != 200 && status < 500 {
                 channel_id: channel.channel_id.to_string(),
                 original_model: Some(client_requested_model.clone()),
                 upstream_model: if upstream_name != &model_name { Some(upstream_name.to_string()) } else { None },
-                model_override_reason: if upstream_name != &model_name { Some("channel_mapping".to_string()) } else { None },
+                model_override_reason: resolve_override_reason(&client_requested_model, &model_name, upstream_name),
                 request_path: request_path.clone(),
                 upstream_url: upstream_url.clone(),
                 request_headers: request_headers_for_worker.clone(),
@@ -2002,7 +2319,7 @@ if status != 200 && status < 500 {
             key_id: api_key.id.clone(),
             user_id: api_key.created_by.clone(),
             model_name: upstream_name.to_string(),
-            provider_id: provider_id.clone(),
+            provider_id: channel.provider_id.clone(),
             protocol: proto,
             stream: false,
             request_body: body.clone(),
@@ -2014,7 +2331,7 @@ if status != 200 && status < 500 {
             channel_id: Some(channel.channel_id.to_string()),
             original_model: Some(client_requested_model.clone()),
             upstream_model: if upstream_name != &model_name { Some(upstream_name.to_string()) } else { None },
-            model_override_reason: if upstream_name != &model_name { Some("channel_mapping".to_string()) } else { None },
+            model_override_reason: resolve_override_reason(&client_requested_model, &model_name, upstream_name),
             request_path: Some(request_path.clone()),
             upstream_url: Some(upstream_url.clone()),
             request_headers: Some(request_headers_for_worker.clone()),
@@ -2026,16 +2343,29 @@ if status != 200 && status < 500 {
         return Ok(response_bytes.into_response());
     }
 
-    // All channels failed — try model fallback
+    // All channels failed — the requested model is unavailable. If the key
+    // has a fallback chain configured, run it now: every channel of the
+    // requested model has been tried, so an equivalent model is the only way
+    // left to serve the request.
+    //
+    // Snapshot the last attempt of the original routing pass first: the
+    // fallback chain appends its own attempts to `routes`, and the audit row
+    // should describe the original failure (the full chain lives in `routes`).
+    let last_attempt = routes.last().cloned();
+
+    let mut fallback_report = FallbackReport::default();
     if fallback_depth == 0 {
-        if let Some(resp) = try_model_fallback(
+        let (response, r) = try_model_fallback(
             &state, &headers, &body, &client_requested_model, &api_key,
             &request_user_id, request_is_admin, &request_id,
             protocol, &request_path,
             routes,
-        ).await {
+        ).await;
+        fallback_report = r;
+        if let Some(resp) = response {
             return Ok(resp);
         }
+        // No synthetic entry: `routes` lists the attempts themselves.
     }
 
     // All channels failed. At depth=0 (top of the chain) dispatch a single
@@ -2044,16 +2374,34 @@ if status != 200 && status < 500 {
     // stay silent so it doesn't produce a duplicate row; the depth=0 caller
     // will dispatch once after `try_model_fallback` returns None.
     if fallback_depth == 0 {
-        if let Some(last) = routes.last() {
+        // What the client is about to receive: the upstream error when there
+        // was one (that is what gets returned below), otherwise the last
+        // channel attempt.
+        let outcome = match &last_client_error {
+            Some(err) => Some((
+                err.attempt.model.clone(),
+                err.attempt.channel_id.clone(),
+                err.attempt.provider_id.clone(),
+                err.status as i32,
+                err.attempt.error_message.clone().unwrap_or_default().into_bytes(),
+                Some(err.response_headers.clone()),
+            )),
+            None => last_attempt.as_ref().map(|last| (
+                last.model.clone(),
+                last.channel_id.clone(),
+                last.provider_id.clone(),
+                last.status_code,
+                last.error_message.clone().unwrap_or_default().into_bytes(),
+                None,
+            )),
+        };
+
+        if let Some((model_name, channel_id, attempt_provider_id, status_code, response_bytes, response_headers)) = outcome {
             let proto = match protocol {
                 ProxyProtocol::OpenAI => Protocol::Openai,
                 ProxyProtocol::Anthropic => Protocol::Anthropic,
                 ProxyProtocol::OpenaiResponses => Protocol::OpenaiResponses,
             };
-            let last_channel_id = last.channel_id.clone();
-            let last_model_name = last.model.clone();
-            let last_error_msg = last.error_message.clone().unwrap_or_default();
-            let last_status = last.status_code;
 
             // Resolve pricing policy from the last-attempted channel (best effort;
             // we don't have channel_model here, fall back to the model's policy).
@@ -2067,31 +2415,46 @@ if status != 200 && status < 500 {
                 request_id: request_id.clone(),
                 key_id: api_key.id.clone(),
                 user_id: api_key.created_by.clone(),
-                model_name: last_model_name,
-                provider_id: provider_id.clone(),
+                model_name,
+                provider_id: if attempt_provider_id.is_empty() {
+                    provider_id.clone()
+                } else {
+                    attempt_provider_id
+                },
                 protocol: proto,
                 stream: is_stream,
                 request_body: body.clone(),
-                response_bytes: last_error_msg.into_bytes(),
-                status_code: last_status,
+                response_bytes,
+                status_code,
                 latency_ms: start_total.elapsed().as_millis() as i64,
                 pricing_policy,
                 markup_ratio: 0,
-                channel_id: Some(last_channel_id),
+                channel_id: Some(channel_id),
                 original_model: Some(client_requested_model.clone()),
                 upstream_model: None,
                 model_override_reason: None,
                 request_path: Some(request_path.clone()),
                 upstream_url: None,
-                request_headers: None,
-                response_headers: None,
+                request_headers: Some(build_request_headers_json(&headers)),
+                response_headers,
                 routes: routes.clone(),
             };
             dispatch_audit_task(&state, task).await;
         }
     }
 
-    Err(ApiError::UpstreamError(502, format!("All channels failed. Last error: {}", last_error)))
+    // The upstream error is the client's answer when there was one: its status
+    // code and body are passed through verbatim, exactly as if no fallback
+    // chain existed.
+    if let Some(err) = last_client_error {
+        return Ok((
+            StatusCode::from_u16(err.status).unwrap_or(StatusCode::BAD_GATEWAY),
+            err.body,
+        )
+            .into_response());
+    }
+
+    Err(ApiError::UpstreamError(502, format!("All channels failed. Last error: {}{}", last_error, fallback_report.describe())))
 }
 /// Axum handler for proxy requests.
 pub async fn proxy(
@@ -2538,6 +2901,7 @@ mod tests {
             "req-1",
             &api_key,
             "glm-5.1",
+            None,
             ProxyProtocol::OpenAI,
             false,
             r#"{"model":"glm-5.1"}"#,
@@ -2562,5 +2926,162 @@ mod tests {
         let body: serde_json::Value = serde_json::from_slice(&task.response_bytes).unwrap();
         assert_eq!(body["error"]["message"], serde_json::json!("Model 'glm-5.1' not found"));
         assert_eq!(body["error"]["type"], serde_json::json!(404));
+    }
+
+    // ─── Model fallback ─────────────────────────────────────────────────────
+
+    fn group(models: &[&str], priorities: &[i32]) -> llm_gateway_storage::ModelFallbackGroup {
+        llm_gateway_storage::ModelFallbackGroup {
+            models: models.iter().map(|m| m.to_string()).collect(),
+            priorities: priorities.to_vec(),
+        }
+    }
+
+    #[test]
+    fn fallback_group_matches_case_insensitively() {
+        let config = vec![group(&["glm-5.1", "minimax-m3.1-flash"], &[1, 2])];
+        assert!(find_fallback_group(&config, "glm-5.1").is_some());
+        assert!(find_fallback_group(&config, "GLM-5.1").is_some());
+        assert!(find_fallback_group(&config, "glm-5.2").is_none());
+    }
+
+    #[test]
+    fn fallback_group_matches_after_trimming_whitespace() {
+        // A config saved with a stray space ("glm-5.1 ") used to never match
+        // the requested model, which silently disabled the whole chain.
+        let config = vec![group(&["glm-5.1 ", "minimax-m3.1-flash"], &[1, 2])];
+        assert!(find_fallback_group(&config, "glm-5.1").is_some());
+    }
+
+    #[test]
+    fn fallback_candidates_exclude_the_requested_model() {
+        let g = group(&["glm-5.1", "minimax-m3.1-flash"], &[1, 2]);
+        let candidates = select_fallback_candidates(&g, "glm-5.1");
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].0, "minimax-m3.1-flash");
+        assert_eq!(candidates[0].1, 2);
+    }
+
+    #[test]
+    fn fallback_candidates_are_ordered_by_priority() {
+        let g = group(
+            &["glm-5.1", "b-model", "a-model"],
+            &[1, 5, 3],
+        );
+        let candidates = select_fallback_candidates(&g, "glm-5.1");
+        let names: Vec<&str> = candidates.iter().map(|(m, _)| m.as_str()).collect();
+        assert_eq!(names, vec!["a-model", "b-model"]);
+    }
+
+    #[test]
+    fn fallback_candidates_are_not_dropped_when_priorities_is_short() {
+        // `zip` truncated to the shorter side: a `priorities` array shorter than
+        // `models` silently lost the trailing models, so the fallback target
+        // could disappear with no error at all.
+        let g = group(&["glm-5.1", "minimax-m3.1-flash", "third-model"], &[1]);
+        let candidates = select_fallback_candidates(&g, "glm-5.1");
+        let names: Vec<&str> = candidates.iter().map(|(m, _)| m.as_str()).collect();
+        assert_eq!(names.len(), 2, "candidates must not be silently dropped");
+        assert!(names.contains(&"minimax-m3.1-flash"));
+        assert!(names.contains(&"third-model"));
+        // Missing priorities default to index + 1, i.e. after the explicit ones.
+        assert_eq!(candidates[0].1, 2);
+        assert_eq!(candidates[1].1, 3);
+    }
+
+    #[test]
+    fn fallback_report_describes_skip_reason() {
+        let report = FallbackReport {
+            skip_reason: Some("API key 'k1' has no model_fallback_id bound".to_string()),
+            attempts: Vec::new(),
+        };
+        assert!(report.describe().contains("fallback skipped"));
+        assert!(report.describe().contains("no model_fallback_id"));
+        // The skip reason is reported to the client and to the log stream —
+        // never written into the audit `routes` chain.
+        assert!(!report.describe().is_empty());
+    }
+
+    #[test]
+    fn fallback_report_describes_failed_attempts() {
+        let report = FallbackReport {
+            skip_reason: None,
+            attempts: vec![(
+                "minimax-m3.1-flash".to_string(),
+                "Model 'minimax-m3.1-flash' not found".to_string(),
+            )],
+        };
+        let described = report.describe();
+        assert!(described.contains("fallback tried"));
+        assert!(described.contains("minimax-m3.1-flash"));
+        assert!(described.contains("not found"));
+    }
+
+    #[test]
+    fn weighted_routing_prefers_the_heavier_channel() {
+        // Channels of the same priority are ordered by weight. With a 1000:1
+        // split the heavy channel must win the vast majority of draws.
+        let mut heavy_first = 0;
+        let trials = 500;
+        for _ in 0..trials {
+            let mut items = vec![("heavy", 1000i32), ("light", 1i32)];
+            select_weighted_order(&mut items, |i| i.1);
+            if items[0].0 == "heavy" {
+                heavy_first += 1;
+            }
+        }
+        assert!(
+            heavy_first > trials * 95 / 100,
+            "the heavy channel won only {} of {} draws",
+            heavy_first,
+            trials
+        );
+    }
+
+    #[test]
+    fn only_a_200_counts_as_a_served_fallback_candidate() {
+        // A candidate that answers with an error is a failed attempt — the
+        // chain keeps walking instead of returning the first error.
+        assert!(is_served_response(StatusCode::OK));
+        assert!(!is_served_response(StatusCode::BAD_REQUEST));
+        assert!(!is_served_response(StatusCode::NOT_FOUND));
+        assert!(!is_served_response(StatusCode::TOO_MANY_REQUESTS));
+        assert!(!is_served_response(StatusCode::INTERNAL_SERVER_ERROR));
+        assert!(!is_served_response(StatusCode::BAD_GATEWAY));
+    }
+
+    #[test]
+    fn attempt_context_names_the_original_model_inside_a_fallback() {
+        // Top-level attempt: no context, the entry is the client's own model.
+        assert_eq!(attempt_context(0, "glm-5.1"), "");
+        // Inside a fallback attempt the entry says which model it stands in for.
+        assert_eq!(
+            attempt_context(1, "glm-5.1"),
+            " (fallback for 'glm-5.1')"
+        );
+    }
+
+    #[test]
+    fn override_reason_distinguishes_fallback_from_channel_mapping() {
+        // Fallback substitution: the served model differs from what the client asked for.
+        assert_eq!(
+            resolve_override_reason("glm-5.1", "minimax-m3.1-flash", "minimax-m3.1-flash"),
+            Some("model_fallback".to_string())
+        );
+        // Same model, different upstream alias → channel mapping.
+        assert_eq!(
+            resolve_override_reason("glm-5.1", "glm-5.1", "glm-5.1-upstream"),
+            Some("channel_mapping".to_string())
+        );
+        // Nothing was substituted.
+        assert_eq!(
+            resolve_override_reason("glm-5.1", "glm-5.1", "glm-5.1"),
+            None
+        );
+        // Case differences are not a substitution.
+        assert_eq!(
+            resolve_override_reason("GLM-5.1", "glm-5.1", "glm-5.1"),
+            None
+        );
     }
 }

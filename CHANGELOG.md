@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.1] - 2026-11-28
+
+### Fixed
+- The 1.8.7–1.8.15 proxy work is now part of the 1.9.x line. It was developed on `release-1.x` in parallel with the 1.9.0 work and had never been merged into it, so a build of 1.9.0 was missing all of it: the per-key rate limit (`api_keys.rate_limit`) is enforced on the proxy path, the rate limiter's window expires, the provider is resolved per channel instead of once for the first candidate, the configured upstream timeout is applied, a model's channels are exhausted before the fallback chain is entered, the fallback chain continues past a 4xx, and the routing failures are audited.
+
 ## [1.9.0] - 2026-11-28
 
 ### Added
@@ -20,6 +25,79 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - SSE error payloads that arrive without an `event: error` line (z.ai style `data: {"error":{"code":"1302",...}}`) are now detected and recorded as 502 instead of a fake 200.
 - A fallback model that answers 4xx no longer ends the chain: the proxy continues with the next model in the fallback chain instead of returning that 4xx to the client.
 - Aux-endpoint calls only reach a response mapping owned by the caller's key, preventing cross-tenant access. Upstream body read failures are propagated as 502 instead of silently returning an empty body.
+## [1.8.15] - 2026-11-17
+
+### Fixed
+- An API key with a rate limit set could not be loaded at all. `api_keys.rate_limit` is a Postgres `INTEGER`, but the row was decoded into `Option<i64>`, which sqlx rejects ("mismatched types; Rust type `i64` is not compatible with SQL type `INT4`"). Every request with such a key failed with a 500 — and the limit itself was never enforced anyway. The column is now read at its native width and widened at the `ApiKey` boundary.
+- The rate limiter's counters never expired. The window size was stored but never used, so a key that reached its limit stayed blocked until the gateway restarted. The counters now reset when their window is over.
+
+### Changed
+- The per-key rate limit (`api_keys.rate_limit`, RPM) is now enforced on the proxy path. It never was: the limiter was built and put into the app state, but nothing ever called it. Over the limit the request is rejected with `429` and a `Retry-After` header set to the configured rate-limit window (`[rate_limit] window_size_secs`). The limiter is in-memory and per gateway process, so the effective limit is `rate_limit × number of gateway replicas`.
+
+## [1.8.14] - 2026-11-17
+
+### Added
+- The proxy integration tests now cover billing: the token counts of an OpenAI response (cache tokens excluded from the input count, as OpenAI includes them in `prompt_tokens`), of an Anthropic response (its `input_tokens` already exclude the cache), of a streamed response, the cost computed from the model's pricing policy, the markup ratio applied to that cost, the weighted token count, and the fact that a model without a pricing policy is not charged.
+- Unit tests for the usage parsing (`crates/api/src/workers.rs`): OpenAI's cache handling, Anthropic's cache handling, streaming usage extraction, the per-token cost formula and the markup ratio.
+
+## [1.8.13] - 2026-11-17
+
+### Fixed
+- A channel whose provider does not expose the endpoint for the requested protocol is now skipped with a readable error (`Provider 'p-1' has no 'anthropic' endpoint for channel 'c-1'`). The URL used to be built without a base, which failed later inside reqwest with `builder error (relative URL without a base)` — an error that says nothing about the cause. The channel is now recorded in the audit row's `routes` chain like any other unusable candidate.
+
+### Added
+- The proxy integration tests now cover the Anthropic protocol (`/v1/messages`): the request is forwarded to the upstream's `/v1/messages` endpoint with the gateway's credentials and the `anthropic-version` header, the audit row is marked as `anthropic`, and an Anthropic request for an unregistered model is served by the fallback chain.
+- The proxy integration tests now cover the channel filters: a channel restricted to another user group is not used, a channel outside its availability window is not used, a disabled channel is not used, and a channel whose model binding is disabled is not used. The fake upstream now records the request path and headers, not just the model.
+
+## [1.8.12] - 2026-11-17
+
+### Added
+- The proxy integration tests now cover the streaming (SSE) path: a streamed response is forwarded to the client and audited as a stream (with the accumulated events in the audit row), an SSE `error` event circuit-breaks the (channel, model) pair so the next request skips that channel, a stream whose upstream answers 5xx fails over to the next channel of the same model, and a stream whose every channel fails is served by the fallback chain. The fake upstream can now answer with `text/event-stream`.
+
+## [1.8.11] - 2026-11-17
+
+### Fixed
+- The database routing path sent every candidate to the **first** channel's provider. When the in-memory channel registry had no entry for a model (a cache miss — right after startup, or for a model added a moment ago), the proxy resolved the provider once, from the first available channel, and reused its endpoints and credentials for every other channel. A model served by channels on two different providers therefore sent all of its requests — the fallback models included — to the first provider, with the first channel's API key. The provider is now resolved per channel.
+- The configured upstream timeout (`[upstream] timeout_secs`) was never applied to the upstream request. A hanging upstream hung the request forever, and the fallback chain — which exists for exactly that case — never got a chance to run. The timeout is now applied to the upstream client.
+- `audit_log.provider_id` now records the provider of the channel that actually served the request, instead of the provider of the first candidate.
+- Connection errors now carry their root cause. reqwest's own message is only "error sending request for url (...)", which does not say whether the upstream refused the connection or the request timed out — two situations that need different reactions. The audit row now reads `Connection error on channel 'x': error sending request for url (...) (operation timed out)`.
+
+### Added
+- The proxy integration tests now cover the failover paths as well: 5xx failover between the channels of a model, 429 circuit breaking (the next request skips the rate-limited channel), connection errors, upstream timeouts, and the weighted routing of same-priority channels. Each channel gets its own fake upstream, so a test can make one channel fail while the other succeeds.
+
+## [1.8.10] - 2026-11-17
+
+### Added
+- Integration tests for the model-fallback chain (`crates/api/tests/test_proxy_fallback.rs`). The proxy is now exercised end to end without PostgreSQL or NATS: the upstream is a real HTTP server on localhost, the storage is an in-memory double (`crates/api/tests/common/mock_storage.rs`), and the event publisher is a recorder. The tests pin down the routing order (every channel of the requested model first, then the fallback chain), the error the client receives when the chain fails, and that a request produces exactly one audit event carrying the whole chain.
+
+### Changed
+- `AppState.nats_publisher` is now an `Arc<dyn EventPublisher>` instead of an `Arc<NatsPublisher>`. Behaviour is unchanged — the gateway still publishes to NATS — but the proxy can be tested without a NATS server.
+
+## [1.8.9] - 2026-11-17
+
+### Changed
+- An upstream 4xx no longer ends the request on the first channel that produces one. A 4xx means "this channel cannot serve this model", not "this model is unavailable": every channel of the requested model is now tried first, and only when they are all exhausted is the model considered unavailable and the fallback chain (if the key has one) entered. 1.8.8 entered the fallback chain on the first 4xx, skipping the remaining channels of the same model.
+- When the requested model turns out to be unavailable and the fallback chain fails too, the client still receives the upstream's status code and body verbatim — but from the last 4xx attempt rather than the first, matching the "last error" convention the 5xx path already used.
+- The audit row of a failed request now carries the request headers and the upstream's response headers (previously empty for the "all channels failed" path).
+
+## [1.8.8] - 2026-11-17
+
+### Fixed
+- An upstream 4xx now triggers the model-fallback chain instead of ending the request. The upstream rejected the request (400, 401, 403, 404, 422, …) was treated as terminal: the error body was returned to the client immediately, the fallback chain never ran, and no other model could serve the request. When a fallback is configured for the key, the chain now runs first and the upstream 4xx is returned only if the whole chain fails too — which is what `docs/superpowers/specs/2026-04-27-model-fallback-design.md` has always specified ("If the request fails for any reason (model not found, no channels, upstream 5xx, upstream 4xx, connection error)"). The upstream error body and status code are still passed through to the client verbatim when the chain fails, so nothing changes for clients that read the upstream error.
+- A fallback candidate that answers with an error status is now a failed attempt rather than a success. The first candidate to return 4xx/5xx used to end the chain and hand its error to the client; the chain now keeps walking through the remaining candidates in priority order and only the last failure surfaces.
+- A fallback attempt no longer emits its own audit row. The audit row for a failed fallback attempt is now dispatched once, by whichever level of the chain ends up serving (or failing) the request, so a request that walks N candidates produces one row with the full chain in `routes` instead of one row per candidate.
+
+## [1.8.7] - 2026-11-17
+
+### Fixed
+- Routing-level failures (unknown model, no enabled channel) now produce an **audit log row**. Previously those paths returned a bare 404 without dispatching an `AuditTask`, so nothing was written to `audit_logs` — and because the `routes` accumulator (which *did* contain every routing miss and every fallback attempt) was dropped along with the error, the model-fallback chain was completely invisible. The new row carries the full `routes` chain, so "the fallback chain did not fire" and "the fallback chain fired and every candidate failed" are now distinguishable in the admin Logs page.
+- The model-fallback chain no longer fails silently. `try_model_fallback` now returns a structured report (skipped / which candidates failed) instead of `Option<Response>`. Every skip reason is logged at `info` instead of `debug` (the old `debug!` lines were invisible at the default log level, so a fallback config that was never bound to the API key looked exactly like a fallback config that was working), and the client-facing error message now carries the outcome: `Model 'glm-5.1' not found [fallback skipped: API key 'k1' has no model_fallback_id bound]` or `... [fallback tried: minimax-m3.1-flash → Model 'minimax-m3.1-flash' not found]`. The original message is kept as the prefix so existing client-side matching still works.
+- The audit `routes` chain stays a pure attempt log: it lists what was actually tried, and nothing else — no synthetic "fallback skipped" / "fallback failed" entry is appended. An entry recorded while serving a fallback attempt now names the model the client originally asked for (`Model 'minimax-m3.1-flash' not in registry (fallback for 'glm-5.1')`), so the chain reads as a story: a chain that stops at the routing miss means the fallback chain was never entered.
+- Fallback groups no longer lose their target models. `priorities` is positional (it pairs with `models` by index) and the candidate list was built with `models.iter().zip(priorities.iter())`; `zip` truncates to the shorter side, so a group whose `priorities` array was shorter than its `models` array silently dropped the trailing models — the fallback target could disappear with no error and no log line. Missing priorities now default to `index + 1` (tried after every explicitly prioritized model).
+- Fallback group matching now trims whitespace around model names, on both sides. A config saved as `"glm-5.1 "` (trailing space) never matched the requested model, which disabled the whole chain. The admin UI now trims names on save; the backend trims on match for configs created through the Management API.
+- The Model Fallbacks admin form no longer desynchronizes `models` and `priorities`. Empty model rows were filtered out of `models` but left in place in `priorities`, so every model after the gap was paired with the wrong priority. Both arrays are now filtered together.
+- `audit_log.model_override_reason` now records `model_fallback` when the request was served by a different model than the client asked for (previously it always said `channel_mapping`, or nothing at all). `channel_mapping` is still used for channel-level upstream aliases.
+
 
 ## [1.8.6] - 2026-07-14
 
