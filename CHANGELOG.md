@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Removed
+- The v2 (SaaS / multi-tenant) line is retired. v2 was released once (`v2.0.0`, 2026-07-07) and never deployed, and the multi-tenant machinery it carried — orgs, members, email invitations, platform-admin impersonation, per-org budgets and rate limits — is not part of the product: the gateway is self-hosted, one deployment per customer, and the site says so ("There is no SaaS, no hosted backend"). The v2 history is kept on the `archive/v2-saas` branch. Deployments still running a v2 image should move to v1.9.1 or later, which carries the whole 1.8.x line that v2.0.0 never had: per-key rate limits, per-channel provider routing, the configured upstream timeout, and the model-fallback chain.
+
 ## [1.9.1] - 2026-11-28
 
 ### Fixed
