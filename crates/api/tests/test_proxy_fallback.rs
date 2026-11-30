@@ -275,6 +275,9 @@ struct FixtureOptions {
     markup_ratio: i64,
     /// The key's RPM limit (None = unlimited).
     rate_limit: Option<i64>,
+    /// The models of the key's fallback group (the first one is the entry
+    /// point, the rest are the candidates).
+    fallback_group: Vec<String>,
 }
 
 impl FixtureOptions {
@@ -300,6 +303,10 @@ impl FixtureOptions {
             pricing: None,
             markup_ratio: 10_000,
             rate_limit: None,
+            fallback_group: vec![
+                "glm-5.1".to_string(),
+                "minimax-m3.1-flash".to_string(),
+            ],
         }
     }
 }
@@ -483,12 +490,13 @@ async fn fixture(options: FixtureOptions) -> Fixture {
     }
 
     if options.with_fallback {
+        let priorities = (1..=options.fallback_group.len() as i32).collect();
         storage.fallbacks.lock().unwrap().push(ModelFallbackConfig {
             id: "fb-1".to_string(),
-            name: "glm ↔ minimax".to_string(),
+            name: "fallback group".to_string(),
             config: vec![ModelFallbackGroup {
-                models: vec!["glm-5.1".to_string(), "minimax-m3.1-flash".to_string()],
-                priorities: vec![1, 2],
+                models: options.fallback_group.clone(),
+                priorities,
             }],
             created_by: None,
             created_at: chrono::Utc::now(),
@@ -1592,4 +1600,234 @@ async fn a_key_without_a_rate_limit_is_never_rejected() {
         assert_eq!(status, 200);
     }
     assert_eq!(fixture.upstream_c1.hits().len(), 5);
+}
+
+// ── Merged 1.9.x semantics ────────────────────────────────────────────────
+
+#[tokio::test]
+async fn the_fallback_chain_continues_past_a_candidate_that_answers_4xx() {
+    // Three models in the group: the requested one, a candidate that answers
+    // 4xx, and a candidate that works. The 4xx must not end the chain.
+    let fixture = fixture(FixtureOptions {
+        responses_c1: HashMap::from([
+            (
+                "glm-5.1".to_string(),
+                FakeResponse::new(404, "{\"error\":\"no such model\"}"),
+            ),
+            (
+                "candidate-1".to_string(),
+                FakeResponse::new(400, "{\"error\":\"bad request upstream\"}"),
+            ),
+            (
+                "candidate-2".to_string(),
+                FakeResponse::new(200, "{\"served_by\":\"candidate-2\"}"),
+            ),
+        ]),
+        responses_c2: HashMap::from([(
+            "glm-5.1".to_string(),
+            FakeResponse::new(404, "{\"error\":\"no such model\"}"),
+        )]),
+        registered_models: vec![
+            "glm-5.1".to_string(),
+            "candidate-1".to_string(),
+            "candidate-2".to_string(),
+        ],
+        bindings: vec![
+            (CH1, "glm-5.1"),
+            (CH2, "glm-5.1"),
+            (CH1, "candidate-1"),
+            (CH1, "candidate-2"),
+        ],
+        fallback_group: vec![
+            "glm-5.1".to_string(),
+            "candidate-1".to_string(),
+            "candidate-2".to_string(),
+        ],
+        ..FixtureOptions::new()
+    })
+    .await;
+
+    let (status, body) = proxy_request(fixture.state.clone(), "glm-5.1").await;
+
+    assert_eq!(status, 200);
+    assert!(body.contains("candidate-2"), "body: {}", body);
+
+    // The chain walked: the requested model, then the 4xx candidate, then the
+    // one that worked.
+    assert_eq!(
+        fixture.upstream_c1.hits(),
+        vec!["glm-5.1", "candidate-1", "candidate-2"]
+    );
+    assert_eq!(fixture.upstream_c2.hits(), vec!["glm-5.1"]);
+
+    // One audit row for the whole chain.
+    let audits = audits(&fixture);
+    assert_eq!(audits.len(), 1);
+    assert_eq!(audits[0].status_code, 200);
+    assert_eq!(audits[0].model_name, "candidate-2");
+    assert_eq!(audits[0].original_model.as_deref(), Some("glm-5.1"));
+    let routes = audits[0].routes.as_ref().unwrap();
+    assert_eq!(routes.len(), 4, "routes: {:?}", routes);
+    assert_eq!(routes[2].model, "candidate-1");
+    assert_eq!(routes[2].status_code, 400);
+    assert_eq!(routes[3].model, "candidate-2");
+    assert_eq!(routes[3].status_code, 200);
+}
+
+#[tokio::test]
+async fn a_sse_error_payload_without_an_event_line_is_recorded_as_502() {
+    // z.ai style: the error arrives as a plain data line, without
+    // "event: error". It must not be recorded as a successful stream.
+    let fixture = fixture(FixtureOptions {
+        responses_c1: HashMap::from([(
+            "glm-5.1".to_string(),
+            FakeResponse::sse(
+                "data: {\"error\":{\"code\":\"1302\",\"message\":\"upstream exploded\"}}\n\n",
+            ),
+        )]),
+        ..FixtureOptions::new()
+    })
+    .await;
+
+    let (status, body) = proxy_stream_request(fixture.state.clone(), "glm-5.1").await;
+
+    // The stream was already committed to the client, so the client sees it.
+    assert_eq!(status, 200);
+    assert!(body.contains("upstream exploded"), "body: {}", body);
+
+    // The audit must not call it a success.
+    let audits = audits(&fixture);
+    assert_eq!(audits.len(), 1);
+    assert_eq!(
+        audits[0].status_code, 502,
+        "an SSE error payload must be recorded as a failure"
+    );
+}
+
+#[tokio::test]
+async fn the_routing_failure_audit_row_explains_why_routing_failed() {
+    let fixture = fixture(FixtureOptions {
+        responses_c1: HashMap::from([(
+            "minimax-m3.1-flash".to_string(),
+            FakeResponse::new(200, "{\"served_by\":\"minimax\"}"),
+        )]),
+        registered_models: vec!["minimax-m3.1-flash".to_string()],
+        // The key's group does not mention glm-5.1, so there is nothing to
+        // fall back to.
+        fallback_group: vec![
+            "minimax-m3.1-flash".to_string(),
+            "another-model".to_string(),
+        ],
+        ..FixtureOptions::new()
+    })
+    .await;
+
+    // "glm-5.1" is not registered and no group contains it → nothing to serve.
+    let (status, _body) = proxy_request(fixture.state.clone(), "glm-5.1").await;
+    assert_eq!(status, 404);
+
+    let audits = audits(&fixture);
+    assert_eq!(audits.len(), 1, "a routing failure must be audited");
+    let audit = &audits[0];
+    assert_eq!(audit.status_code, 404);
+    assert_eq!(audit.model_name, "glm-5.1", "the requested model");
+    assert_eq!(audit.original_model.as_deref(), Some("glm-5.1"));
+
+    let routes = audit.routes.as_ref().expect("the routes must explain the failure");
+    assert_eq!(routes.len(), 1);
+    assert!(
+        routes[0]
+            .error_message
+            .as_ref()
+            .unwrap()
+            .contains("not in registry"),
+        "the route must say why routing failed: {:?}",
+        routes[0]
+    );
+}
+
+// ── /v1/models fallback aliases ───────────────────────────────────────────
+
+/// GET /v1/models for the key of the fixture.
+async fn list_models(fixture: &Fixture) -> Vec<String> {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "authorization",
+        format!("Bearer {}", RAW_KEY).parse().unwrap(),
+    );
+    let response = llm_gateway_api::models::list_models(
+        axum::extract::State(fixture.state.clone()),
+        headers,
+    )
+    .await
+    .expect("listing models must succeed");
+
+    response
+        .0
+        .get("data")
+        .and_then(|d| d.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|m| m.get("id").and_then(|id| id.as_str()))
+                .map(|id| id.to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_model_served_only_through_the_fallback_is_listed_in_v1_models() {
+    // "glm-5.1" has no channel of its own — it is served by minimax through
+    // the fallback group. A client must be able to see it.
+    let fixture = fixture(FixtureOptions {
+        responses_c1: HashMap::from([(
+            "minimax-m3.1-flash".to_string(),
+            FakeResponse::new(200, "{\"served_by\":\"minimax\"}"),
+        )]),
+        registered_models: vec!["minimax-m3.1-flash".to_string()],
+        ..FixtureOptions::new()
+    })
+    .await;
+
+    let models = list_models(&fixture).await;
+    assert!(
+        models.iter().any(|m| m == "glm-5.1"),
+        "the fallback alias must be listed: {:?}",
+        models
+    );
+    assert!(
+        models.iter().any(|m| m == "minimax-m3.1-flash"),
+        "the servable model must be listed: {:?}",
+        models
+    );
+
+    // And the listed alias is actually servable.
+    let (status, body) = proxy_request(fixture.state.clone(), "glm-5.1").await;
+    assert_eq!(status, 200);
+    assert!(body.contains("minimax"), "body: {}", body);
+}
+
+#[tokio::test]
+async fn a_key_without_a_fallback_config_does_not_see_the_aliases() {
+    // The alias belongs to the key's fallback config — a key without one
+    // must not be offered a model it cannot serve.
+    let fixture = fixture(FixtureOptions {
+        responses_c1: HashMap::from([(
+            "minimax-m3.1-flash".to_string(),
+            FakeResponse::new(200, "{\"served_by\":\"minimax\"}"),
+        )]),
+        registered_models: vec!["minimax-m3.1-flash".to_string()],
+        with_fallback: false,
+        ..FixtureOptions::new()
+    })
+    .await;
+
+    let models = list_models(&fixture).await;
+    assert!(
+        !models.iter().any(|m| m == "glm-5.1"),
+        "a key without a fallback config must not see the alias: {:?}",
+        models
+    );
+    assert!(models.iter().any(|m| m == "minimax-m3.1-flash"));
 }
