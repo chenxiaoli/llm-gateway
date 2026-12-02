@@ -732,6 +732,7 @@
       },
       "active": "Active",
       "disabled": "Disabled",
+      "paramsBadge": "Params",
       "confirmRemove": "Remove model \"{{modelId}}\" from this provider?",
       "empty": "No models configured",
       "addFirst": "Add your first model"
@@ -763,6 +764,12 @@
       "pricingPolicy": "Pricing Policy",
       "noPolicy": "No policy",
       "markupRatio": "Markup Ratio",
+      "requestParams": "Request Parameter Overrides",
+      "requestParamsPlaceholder": "e.g. {\"thinking\": {\"type\": \"adaptive\"}}",
+      "requestParamsErrors": {
+        "invalidJson": "Invalid JSON.",
+        "notAnObject": "Must be a JSON object."
+      },
       "enabled": "Enabled"
     },
     "channelModal": {

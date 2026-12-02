@@ -732,6 +732,7 @@
       },
       "active": "活跃",
       "disabled": "已禁用",
+      "paramsBadge": "参数",
       "confirmRemove": "确定从该提供商移除模型「{{modelId}}」？",
       "empty": "未配置模型",
       "addFirst": "添加第一个模型"
@@ -763,6 +764,12 @@
       "pricingPolicy": "定价策略",
       "noPolicy": "无策略",
       "markupRatio": "加价比例",
+      "requestParams": "请求参数覆盖",
+      "requestParamsPlaceholder": "例如 {\"thinking\": {\"type\": \"adaptive\"}}",
+      "requestParamsErrors": {
+        "invalidJson": "JSON 格式无效。",
+        "notAnObject": "必须是 JSON 对象。"
+      },
       "enabled": "启用"
     },
     "channelModal": {

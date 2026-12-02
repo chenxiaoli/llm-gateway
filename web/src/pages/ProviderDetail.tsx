@@ -12,6 +12,7 @@ import { Badge } from '../components/ui/Badge';
 import { Toggle } from '../components/ui/Toggle';
 import { Select } from '../components/ui/Select';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { parseRequestParams } from '../lib/requestParams';
 import type { ChannelModel, CreateChannelModelRequest, UpdateChannelModelRequest, Channel } from '../types';
 
 export default function ProviderDetail() {
@@ -48,6 +49,7 @@ export default function ProviderDetail() {
   const [pricingPolicyId, setPricingPolicyId] = useState('');
   const [markupRatio, setMarkupRatio] = useState('1.0');
   const [modelEnabled, setModelEnabled] = useState(false);
+  const [extraParams, setExtraParams] = useState('');
 
   const [channelModalOpen, setChannelModalOpen] = useState(false);
   const [editingChannel, setEditingChannel] = useState<Channel | null>(null);
@@ -57,6 +59,9 @@ export default function ProviderDetail() {
   const [channelEnabled, setChannelEnabled] = useState(false);
 
   const [activeTab, setActiveTab] = useState<'models' | 'channels'>('models');
+
+  const paramsParse = parseRequestParams(extraParams);
+  const paramsError = paramsParse.ok ? null : paramsParse.error;
 
   useEffect(() => {
     if (provider) {
@@ -98,6 +103,7 @@ export default function ProviderDetail() {
   const resetModelForm = () => {
     setModelId(''); setUpstreamModelName(''); setPriorityOverride('');
     setPricingPolicyId(''); setMarkupRatio('1.0'); setModelEnabled(false);
+    setExtraParams('');
   };
   const openAddModel = () => { setEditingChannelModel(null); resetModelForm(); setModelModalOpen(true); };
   const openEditModel = (cm: ChannelModel) => {
@@ -107,11 +113,14 @@ export default function ProviderDetail() {
     setPricingPolicyId(cm.pricing_policy_id ?? '');
     setMarkupRatio(String(cm.markup_ratio));
     setModelEnabled(cm.enabled);
+    setExtraParams(cm.extra_params ? JSON.stringify(cm.extra_params, null, 2) : '');
     setModelModalOpen(true);
   };
 
   const handleSaveModel = async (e: React.FormEvent) => {
     e.preventDefault();
+    const parsedParams = parseRequestParams(extraParams);
+    if (!parsedParams.ok) return;
     if (editingChannelModel) {
       const input: UpdateChannelModelRequest = {
         upstream_model_name: upstreamModelName || undefined,
@@ -119,6 +128,7 @@ export default function ProviderDetail() {
         pricing_policy_id: pricingPolicyId || undefined,
         markup_ratio: Number(markupRatio),
         enabled: modelEnabled,
+        extra_params: parsedParams.value,
       };
       await updateModelMutation.mutateAsync({ id: editingChannelModel.id, input });
     } else {
@@ -129,6 +139,7 @@ export default function ProviderDetail() {
         pricing_policy_id: pricingPolicyId || undefined,
         markup_ratio: Number(markupRatio),
         enabled: true,
+        extra_params: parsedParams.value ?? undefined,
       };
       await createModelMutation.mutateAsync(input);
     }
@@ -196,7 +207,14 @@ export default function ProviderDetail() {
               <tbody>
                 {channelModels?.map((cm) => (
                   <tr key={cm.id} className="border-b border-base-200 hover">
-                    <td className="mono text-base">{cm.model_id}</td>
+                    <td className="mono text-base">
+                      <div className="flex items-center gap-2">
+                        <span>{cm.model_id}</span>
+                        {cm.extra_params != null && (
+                          <Badge variant="blue">{t('providerDetail.models.paramsBadge')}</Badge>
+                        )}
+                      </div>
+                    </td>
                     <td className="mono text-base">{cm.upstream_model_name ?? '—'}</td>
                     <td className="mono">{cm.priority_override ?? '—'}</td>
                     <td className="mono text-base">{cm.pricing_policy_id ?? '—'}</td>
@@ -302,6 +320,20 @@ export default function ProviderDetail() {
           <div className="form-control">
             <label className="label"><span className="label-text">{t('providerDetail.modelModal.markupRatio')}</span></label>
             <input type="number" value={markupRatio} onChange={(e) => setMarkupRatio(e.target.value)} min={0} step={0.1} className="input input-bordered w-full" />
+          </div>
+          <div className="form-control">
+            <label className="label"><span className="label-text">{t('providerDetail.modelModal.requestParams')}</span></label>
+            <textarea
+              value={extraParams}
+              onChange={(e) => setExtraParams(e.target.value)}
+              placeholder={t('providerDetail.modelModal.requestParamsPlaceholder')}
+              rows={4}
+              spellCheck={false}
+              className="textarea textarea-bordered w-full font-mono text-sm"
+            />
+            {paramsError && (
+              <p className="mt-1 text-sm text-error">{t(`providerDetail.modelModal.requestParamsErrors.${paramsError}`)}</p>
+            )}
           </div>
           {editingChannelModel && (
             <div className="flex items-center justify-between">

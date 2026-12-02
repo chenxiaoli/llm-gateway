@@ -511,6 +511,9 @@ export interface ChannelModel {
   pricing_policy_id?: string | null;
   markup_ratio: number;
   enabled: boolean;
+  /** Request-body overrides applied to every upstream request routed
+   * through this binding. */
+  extra_params?: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
 }
@@ -529,6 +532,9 @@ export interface CreateChannelModelRequest {
   pricing_policy_id?: string | null;
   markup_ratio?: number;
   enabled?: boolean;
+  /** Request-body overrides applied to every upstream request routed
+   * through this binding. */
+  extra_params?: Record<string, unknown> | null;
 }
 
 export interface UpdateChannelModelRequest {
@@ -537,6 +543,9 @@ export interface UpdateChannelModelRequest {
   pricing_policy_id?: string | null;
   markup_ratio?: number;
   enabled?: boolean;
+  /** Request-body overrides applied to every upstream request routed
+   * through this binding. `null` clears the set. */
+  extra_params?: Record<string, unknown> | null;
 }
 
 export interface PaginatedResponse<T> {
