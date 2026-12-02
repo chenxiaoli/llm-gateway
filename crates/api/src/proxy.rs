@@ -31,6 +31,9 @@ pub struct ChannelModelEnriched {
     pub upstream_model_name: Option<String>,
     pub pricing_policy_id: Option<String>,
     pub markup_ratio: i64,
+    /// Per-binding request-body overrides applied to every upstream request
+    /// routed through this channel-model binding.
+    pub extra_params: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug)]
@@ -230,6 +233,7 @@ impl InMemoryChannelRegistry {
                                 upstream_model_name: cm.upstream_model_name.clone(),
                                 pricing_policy_id: cm.pricing_policy_id.clone().or_else(|| channel.pricing_policy_id.clone()),
                                 markup_ratio: cm.markup_ratio,
+                                extra_params: cm.extra_params.clone(),
                             },
                         );
                     }
@@ -1643,7 +1647,7 @@ async fn proxy_route_and_forward(
                     pricing_policy_id: enriched.pricing_policy_id.clone(),
                     markup_ratio: enriched.markup_ratio,
                     priority_override: None,
-                    extra_params: None,
+                    extra_params: enriched.extra_params.clone(),
                     created_at: Utc::now(),
                     updated_at: Utc::now(),
                 };
@@ -2714,6 +2718,7 @@ mod tests {
                     upstream_model_name: Some("gpt-4o".into()),
                     pricing_policy_id: Some("policy-1".into()),
                     markup_ratio: 15_000,
+                    extra_params: None,
                 },
             )]),
             proxy_url: None,
@@ -2773,6 +2778,7 @@ mod tests {
                     upstream_model_name: Some("claude-3-5-sonnet".into()),
                     pricing_policy_id: Some("policy-2".into()),
                     markup_ratio: 20_000,
+                    extra_params: None,
                 },
             )]),
             proxy_url: None,
@@ -2787,6 +2793,17 @@ mod tests {
         assert_eq!(resolved.adapter, ProxyProtocol::Anthropic);
         let enriched = resolved.model_overrides.get("claude-3-5-sonnet").expect("should have model override");
         assert_eq!(enriched.markup_ratio, 20_000);
+    }
+
+    #[test]
+    fn the_enriched_binding_carries_the_override_set() {
+        let enriched = ChannelModelEnriched {
+            upstream_model_name: None,
+            pricing_policy_id: None,
+            markup_ratio: 10_000,
+            extra_params: Some(serde_json::json!({"thinking": {"type": "adaptive"}})),
+        };
+        assert!(enriched.extra_params.is_some());
     }
 
     #[test]
