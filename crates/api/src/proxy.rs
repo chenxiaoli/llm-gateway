@@ -1449,16 +1449,29 @@ async fn proxy_inner(
     .await
 }
 
+/// One request parameter a binding's override replaced.
+#[derive(Debug, Clone, PartialEq)]
+struct ParamOverride {
+    /// The key the override replaced.
+    key: String,
+    /// The value the client sent for that key — `None` when the client did
+    /// not send the key at all.
+    client_value: Option<serde_json::Value>,
+    /// The value the override put in its place.
+    override_value: serde_json::Value,
+}
+
 /// Apply the binding's request-parameter overrides to the upstream body.
 ///
 /// Each key in `extra_params` replaces the client's value for that key,
 /// whole — a deep merge would leave stale keys (a client's
-/// `thinking.budget_tokens`) inside a replaced object. Returns the names of
-/// the keys that were replaced, for logging.
+/// `thinking.budget_tokens`) inside a replaced object. Returns what each
+/// replacement did — the key, the value the client sent and the value that
+/// took its place — so the caller can log what it changed.
 fn apply_request_param_overrides(
     body: &mut serde_json::Value,
     extra_params: &serde_json::Value,
-) -> Vec<String> {
+) -> Vec<ParamOverride> {
     let mut replaced = Vec::new();
     let Some(overrides) = extra_params.as_object() else {
         return replaced;
@@ -1467,10 +1480,23 @@ fn apply_request_param_overrides(
         return replaced;
     };
     for (key, value) in overrides {
+        let client_value = target.get(key).cloned();
         target.insert(key.clone(), value.clone());
-        replaced.push(key.clone());
+        replaced.push(ParamOverride {
+            key: key.clone(),
+            client_value,
+            override_value: value.clone(),
+        });
     }
     replaced
+}
+
+/// Renders a request-body value for the operator-facing log: the client's
+/// own JSON text, or `<absent>` when the client did not send the key.
+fn describe_request_value(value: Option<&serde_json::Value>) -> String {
+    value
+        .map(|v| v.to_string())
+        .unwrap_or_else(|| "<absent>".to_string())
 }
 
 /// Builds the upstream request body from the parsed client request:
@@ -1510,11 +1536,12 @@ fn prepare_upstream_body(
         }
     }
     if let Some(extra_params) = extra_params {
-        let replaced = apply_request_param_overrides(&mut modified, extra_params);
-        if !replaced.is_empty() {
+        for replaced in apply_request_param_overrides(&mut modified, extra_params) {
             tracing::info!(
-                "[PROXY] Applied request parameter overrides: {}",
-                replaced.join(", ")
+                "[PROXY] Applied request parameter override '{}': client value {} replaced by {}",
+                replaced.key,
+                describe_request_value(replaced.client_value.as_ref()),
+                replaced.override_value,
             );
         }
     }
@@ -2683,6 +2710,34 @@ mod tests {
     /// Stub registry that always returns fixed channels
     pub struct StubRegistry(pub Vec<ResolvedChannel>);
 
+    /// A writer that appends everything to a shared buffer, so a test can
+    /// read back what the code under test logged.
+    struct BufferWriter(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for BufferWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Runs `f` with a tracing subscriber that collects the log output into
+    /// a string, and returns it.
+    fn capture_logs<F: FnOnce()>(f: F) -> String {
+        let buffer = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let writer = buffer.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || BufferWriter(writer.clone()))
+            .finish();
+        tracing::subscriber::with_default(subscriber, f);
+        let captured = buffer.lock().unwrap().clone();
+        String::from_utf8(captured).expect("the log is UTF-8")
+    }
+
     #[async_trait::async_trait]
     impl ChannelRegistry for StubRegistry {
         async fn resolve(&self, channel_id: &str) -> Option<ResolvedChannel> {
@@ -2963,6 +3018,51 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(v["model"], serde_json::json!("MiniMax-M3.1"));
         assert_eq!(v["thinking"], serde_json::json!({"type": "adaptive"}));
+    }
+
+    #[test]
+    fn the_override_log_names_the_client_value_it_replaced() {
+        // The operator must see what the gateway changed, not only which key
+        // it touched.
+        let req = serde_json::json!({"model": "glm-5.1", "thinking": {"type": "disabled"}});
+        let extra = serde_json::json!({"thinking": {"type": "adaptive"}});
+        let logs = capture_logs(|| {
+            prepare_upstream_body(
+                ProxyProtocol::OpenAI, &req, "glm-5.1", "glm-5.1", false, Some(&extra), "{}",
+            );
+        });
+        assert!(logs.contains("thinking"), "the log must name the key: {}", logs);
+        assert!(
+            logs.contains("\"disabled\""),
+            "the log must name the client value it overrode: {}",
+            logs
+        );
+        assert!(
+            logs.contains("\"adaptive\""),
+            "the log must name the value it applied: {}",
+            logs
+        );
+    }
+
+    #[test]
+    fn the_override_log_says_when_the_client_did_not_send_the_key() {
+        let req = serde_json::json!({"model": "glm-5.1"});
+        let extra = serde_json::json!({"reasoning_split": true});
+        let logs = capture_logs(|| {
+            prepare_upstream_body(
+                ProxyProtocol::OpenAI, &req, "glm-5.1", "glm-5.1", false, Some(&extra), "{}",
+            );
+        });
+        assert!(
+            logs.contains("reasoning_split"),
+            "the log must name the key: {}",
+            logs
+        );
+        assert!(
+            logs.contains("<absent>"),
+            "the log must say the client sent no value: {}",
+            logs
+        );
     }
 
     #[test]
