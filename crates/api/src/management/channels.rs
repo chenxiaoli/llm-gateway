@@ -214,6 +214,7 @@ pub async fn create_channel(
                 pricing_policy_id: m.pricing_policy_id.clone(),
                 markup_ratio: ratio_to_bps(m.markup_ratio.unwrap_or(1.0)),
                 enabled: m.enabled.unwrap_or(true),
+                extra_params: None,
                 created_at: now,
                 updated_at: now,
             }

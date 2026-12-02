@@ -472,6 +472,10 @@ pub struct ChannelModel {
     pub pricing_policy_id: Option<String>,
     pub markup_ratio: i64,
     pub enabled: bool,
+    /// Request-body overrides applied to every upstream request routed
+    /// through this binding. Each key replaces the client's value for that
+    /// key, whole.
+    pub extra_params: Option<serde_json::Value>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }

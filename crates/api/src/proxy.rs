@@ -1604,6 +1604,7 @@ async fn proxy_route_and_forward(
                     pricing_policy_id: enriched.pricing_policy_id.clone(),
                     markup_ratio: enriched.markup_ratio,
                     priority_override: None,
+                    extra_params: None,
                     created_at: Utc::now(),
                     updated_at: Utc::now(),
                 };

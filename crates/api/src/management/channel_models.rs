@@ -101,6 +101,7 @@ pub async fn create_channel_model(
         pricing_policy_id: input.pricing_policy_id,
         markup_ratio: ratio_to_bps(input.markup_ratio.unwrap_or(1.0)),
         enabled: input.enabled.unwrap_or(true),
+        extra_params: None,
         created_at: now,
         updated_at: now,
     };
@@ -139,6 +140,7 @@ pub async fn create_channel_model_by_channel(
         pricing_policy_id: input.pricing_policy_id,
         markup_ratio: ratio_to_bps(input.markup_ratio.unwrap_or(1.0)),
         enabled: input.enabled.unwrap_or(true),
+        extra_params: None,
         created_at: now,
         updated_at: now,
     };

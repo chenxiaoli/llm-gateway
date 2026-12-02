@@ -507,12 +507,23 @@ struct PgChannelModelRow {
     pricing_policy_id: Option<String>,
     markup_ratio: i64,
     enabled: bool,
+    extra_params: Option<String>,
     created_at: chrono::DateTime<chrono::Utc>,
     updated_at: chrono::DateTime<chrono::Utc>,
 }
 
 impl From<PgChannelModelRow> for ChannelModel {
     fn from(r: PgChannelModelRow) -> Self {
+        // A malformed value in the column must not fail the query: parse it
+        // once here and fall back to None with a warning.
+        let extra_params = r.extra_params.and_then(|raw| match serde_json::from_str(&raw) {
+            Ok(v) => Some(v),
+            Err(e) => {
+                tracing::warn!("[STORAGE] channel_model {} has malformed extra_params: {}", r.id, e);
+                None
+            }
+        });
+
         ChannelModel {
             id: r.id,
             channel_id: r.channel_id,
@@ -522,6 +533,7 @@ impl From<PgChannelModelRow> for ChannelModel {
             pricing_policy_id: r.pricing_policy_id,
             markup_ratio: r.markup_ratio,
             enabled: r.enabled,
+            extra_params,
             created_at: r.created_at,
             updated_at: r.updated_at,
         }
@@ -935,8 +947,8 @@ impl crate::Storage for PostgresStorage {
 
         for cm in &models {
             sqlx::query(
-                "INSERT INTO channel_models (id, channel_id, model_id, upstream_model_name, priority_override, pricing_policy_id, markup_ratio, enabled, created_at, updated_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                "INSERT INTO channel_models (id, channel_id, model_id, upstream_model_name, priority_override, pricing_policy_id, markup_ratio, enabled, extra_params, created_at, updated_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
             )
             .bind(&cm.id)
             .bind(&channel_id)
@@ -946,6 +958,7 @@ impl crate::Storage for PostgresStorage {
             .bind(&cm.pricing_policy_id)
             .bind(cm.markup_ratio)
             .bind(cm.enabled)
+            .bind(cm.extra_params.as_ref().map(|v| serde_json::to_string(v).unwrap()))
             .bind(cm.created_at)
             .bind(cm.updated_at)
             .execute(&mut *tx)
@@ -1893,8 +1906,8 @@ impl crate::Storage for PostgresStorage {
 
     async fn create_channel_model(&self, cm: &ChannelModel) -> Result<ChannelModel, DbErr> {
         sqlx::query(
-            "INSERT INTO channel_models (id, channel_id, model_id, upstream_model_name, priority_override, pricing_policy_id, markup_ratio, enabled, created_at, updated_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+            "INSERT INTO channel_models (id, channel_id, model_id, upstream_model_name, priority_override, pricing_policy_id, markup_ratio, enabled, extra_params, created_at, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
         )
         .bind(&cm.id)
         .bind(&cm.channel_id)
@@ -1904,6 +1917,7 @@ impl crate::Storage for PostgresStorage {
         .bind(&cm.pricing_policy_id)
         .bind(cm.markup_ratio)
         .bind(cm.enabled)
+        .bind(cm.extra_params.as_ref().map(|v| serde_json::to_string(v).unwrap()))
         .bind(cm.created_at)
         .bind(cm.updated_at)
         .execute(&self.pool)
@@ -1914,7 +1928,7 @@ impl crate::Storage for PostgresStorage {
 
     async fn get_channel_model(&self, id: &str) -> Result<Option<ChannelModel>, DbErr> {
         let row: Option<PgChannelModelRow> = sqlx::query_as(
-            "SELECT id, channel_id, model_id, upstream_model_name, priority_override, pricing_policy_id, markup_ratio, enabled, created_at, updated_at
+            "SELECT id, channel_id, model_id, upstream_model_name, priority_override, pricing_policy_id, markup_ratio, enabled, extra_params, created_at, updated_at
              FROM channel_models WHERE id = $1",
         )
         .bind(id)
@@ -1926,7 +1940,7 @@ impl crate::Storage for PostgresStorage {
 
     async fn list_channel_models(&self) -> Result<Vec<ChannelModel>, DbErr> {
         let rows: Vec<PgChannelModelRow> = sqlx::query_as(
-            "SELECT id, channel_id, model_id, upstream_model_name, priority_override, pricing_policy_id, markup_ratio, enabled, created_at, updated_at
+            "SELECT id, channel_id, model_id, upstream_model_name, priority_override, pricing_policy_id, markup_ratio, enabled, extra_params, created_at, updated_at
              FROM channel_models",
         )
         .fetch_all(&self.pool)
@@ -1937,7 +1951,7 @@ impl crate::Storage for PostgresStorage {
 
     async fn list_channel_models_by_channel(&self, channel_id: &str) -> Result<Vec<ChannelModel>, DbErr> {
         let rows: Vec<PgChannelModelRow> = sqlx::query_as(
-            "SELECT id, channel_id, model_id, upstream_model_name, priority_override, pricing_policy_id, markup_ratio, enabled, created_at, updated_at
+            "SELECT id, channel_id, model_id, upstream_model_name, priority_override, pricing_policy_id, markup_ratio, enabled, extra_params, created_at, updated_at
              FROM channel_models WHERE channel_id = $1",
         )
         .bind(channel_id)
@@ -1949,7 +1963,7 @@ impl crate::Storage for PostgresStorage {
 
     async fn get_channel_models_for_model(&self, model_id: &str) -> Result<Vec<ChannelModel>, DbErr> {
         let rows: Vec<PgChannelModelRow> = sqlx::query_as(
-            "SELECT id, channel_id, model_id, upstream_model_name, priority_override, pricing_policy_id, markup_ratio, enabled, created_at, updated_at
+            "SELECT id, channel_id, model_id, upstream_model_name, priority_override, pricing_policy_id, markup_ratio, enabled, extra_params, created_at, updated_at
              FROM channel_models WHERE model_id = $1",
         )
         .bind(model_id)
@@ -1976,7 +1990,7 @@ impl crate::Storage for PostgresStorage {
     async fn update_channel_model(&self, cm: &ChannelModel) -> Result<ChannelModel, DbErr> {
         sqlx::query(
             "UPDATE channel_models SET channel_id = $1, model_id = $2, upstream_model_name = $3,
-             priority_override = $4, pricing_policy_id = $5, markup_ratio = $6, enabled = $7, updated_at = $8 WHERE id = $9",
+             priority_override = $4, pricing_policy_id = $5, markup_ratio = $6, enabled = $7, extra_params = $8, updated_at = $9 WHERE id = $10",
         )
         .bind(&cm.channel_id)
         .bind(&cm.model_id)
@@ -1985,6 +1999,7 @@ impl crate::Storage for PostgresStorage {
         .bind(&cm.pricing_policy_id)
         .bind(cm.markup_ratio)
         .bind(cm.enabled)
+        .bind(cm.extra_params.as_ref().map(|v| serde_json::to_string(v).unwrap()))
         .bind(cm.updated_at)
         .bind(&cm.id)
         .execute(&self.pool)
@@ -2757,6 +2772,43 @@ impl crate::Storage for PostgresStorage {
 mod tests {
     use super::*;
     use crate::Storage;
+
+    #[test]
+    fn a_malformed_extra_params_row_yields_none_instead_of_failing() {
+        let row = PgChannelModelRow {
+            id: "cm-1".into(),
+            channel_id: "c-1".into(),
+            model_id: "m-1".into(),
+            upstream_model_name: None,
+            priority_override: None,
+            pricing_policy_id: None,
+            markup_ratio: 10_000,
+            enabled: true,
+            extra_params: Some("{not json".into()),
+            created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+        };
+        assert!(ChannelModel::from(row).extra_params.is_none());
+    }
+
+    #[test]
+    fn a_well_formed_extra_params_row_is_parsed() {
+        let row = PgChannelModelRow {
+            id: "cm-1".into(),
+            channel_id: "c-1".into(),
+            model_id: "m-1".into(),
+            upstream_model_name: None,
+            priority_override: None,
+            pricing_policy_id: None,
+            markup_ratio: 10_000,
+            enabled: true,
+            extra_params: Some("{\"thinking\":{\"type\":\"adaptive\"}}".into()),
+            created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+        };
+        let cm = ChannelModel::from(row);
+        assert_eq!(cm.extra_params.as_ref().unwrap()["thinking"]["type"], serde_json::json!("adaptive"));
+    }
 
     #[tokio::test]
     async fn test_insert_log_round_trip_with_routes() {

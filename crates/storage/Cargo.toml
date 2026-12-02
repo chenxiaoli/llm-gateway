@@ -12,3 +12,4 @@ thiserror = { workspace = true }
 tokio = { workspace = true }
 async-trait = { workspace = true }
 sqlx = { workspace = true }
+tracing = { workspace = true }

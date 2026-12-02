@@ -484,6 +484,7 @@ async fn fixture(options: FixtureOptions) -> Fixture {
             pricing_policy_id: None,
             markup_ratio: options.markup_ratio,
             enabled: options.disabled_channel_model != Some(channel_id),
+            extra_params: None,
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
         });
