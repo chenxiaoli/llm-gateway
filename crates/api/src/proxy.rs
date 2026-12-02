@@ -1499,6 +1499,19 @@ fn describe_request_value(value: Option<&serde_json::Value>) -> String {
         .unwrap_or_else(|| "<absent>".to_string())
 }
 
+/// Whether an override of this key desynchronizes the gateway from the
+/// upstream.
+///
+/// The gateway derives the streaming behaviour from the *client's* body,
+/// before the overrides are applied: an override that flips `stream` makes
+/// the upstream answer with SSE while the gateway takes the buffered
+/// branch (or the other way round). The merge may correct `model` and
+/// `stream_options`, but `stream` is the gateway's own decision — a
+/// mismatch is worth a warning.
+fn is_control_flow_key(key: &str) -> bool {
+    matches!(key, "stream")
+}
+
 /// Builds the upstream request body from the parsed client request:
 /// rewrites the model name to the channel's upstream model name (if mapped)
 /// and injects `stream_options: {"include_usage": true}` for streaming
@@ -1543,6 +1556,14 @@ fn prepare_upstream_body(
                 describe_request_value(replaced.client_value.as_ref()),
                 replaced.override_value,
             );
+            if is_control_flow_key(&replaced.key) {
+                tracing::warn!(
+                    "[PROXY] Request parameter override rewrites the control-flow key '{}': the gateway handles the response as the client's body asked, not as this override asks (client value: {}, new value: {})",
+                    replaced.key,
+                    describe_request_value(replaced.client_value.as_ref()),
+                    replaced.override_value,
+                );
+            }
         }
     }
     serde_json::to_string(&modified).unwrap_or_else(|_| fallback_body.to_string())
@@ -3061,6 +3082,46 @@ mod tests {
         assert!(
             logs.contains("<absent>"),
             "the log must say the client sent no value: {}",
+            logs
+        );
+    }
+
+    #[test]
+    fn an_override_that_rewrites_the_stream_flag_is_warned_about() {
+        // The gateway derives the streaming behaviour from the client's
+        // body, before the overrides are applied — an override that flips
+        // `stream` desynchronizes the gateway from the upstream.
+        let req = serde_json::json!({"model": "glm-5.1", "stream": false});
+        let extra = serde_json::json!({"stream": true});
+        let logs = capture_logs(|| {
+            prepare_upstream_body(
+                ProxyProtocol::OpenAI, &req, "glm-5.1", "glm-5.1", false, Some(&extra), "{}",
+            );
+        });
+        assert!(
+            logs.contains("WARN"),
+            "the override of a control-flow key must be warned about: {}",
+            logs
+        );
+        assert!(
+            logs.contains("'stream'"),
+            "the warning must name the key: {}",
+            logs
+        );
+    }
+
+    #[test]
+    fn an_override_of_another_key_does_not_warn_about_the_stream_flag() {
+        let req = serde_json::json!({"model": "glm-5.1"});
+        let extra = serde_json::json!({"thinking": {"type": "adaptive"}});
+        let logs = capture_logs(|| {
+            prepare_upstream_body(
+                ProxyProtocol::OpenAI, &req, "glm-5.1", "glm-5.1", false, Some(&extra), "{}",
+            );
+        });
+        assert!(
+            !logs.contains("WARN"),
+            "no warning is due for an ordinary parameter: {}",
             logs
         );
     }
