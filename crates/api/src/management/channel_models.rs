@@ -22,6 +22,9 @@ pub struct ChannelModelResponse {
     pub pricing_policy_id: Option<String>,
     pub markup_ratio: f64,
     pub enabled: bool,
+    /// Request-body overrides applied to every upstream request routed
+    /// through this binding.
+    pub extra_params: Option<serde_json::Value>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -37,6 +40,7 @@ impl From<ChannelModel> for ChannelModelResponse {
             pricing_policy_id: cm.pricing_policy_id,
             markup_ratio: bps_to_ratio(cm.markup_ratio),
             enabled: cm.enabled,
+            extra_params: cm.extra_params,
             created_at: cm.created_at.to_rfc3339(),
             updated_at: cm.updated_at.to_rfc3339(),
         }
@@ -54,6 +58,9 @@ pub struct CreateChannelModelRequest {
     pub pricing_policy_id: Option<String>,
     pub markup_ratio: Option<f64>,
     pub enabled: Option<bool>,
+    /// Request-body overrides applied to every upstream request routed
+    /// through this binding. Must be a JSON object.
+    pub extra_params: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -63,6 +70,36 @@ pub struct UpdateChannelModelRequest {
     pub pricing_policy_id: Option<Option<String>>,
     pub markup_ratio: Option<f64>,
     pub enabled: Option<bool>,
+    /// Request-body overrides applied to every upstream request routed
+    /// through this binding. An absent field keeps the current set, an
+    /// explicit `null` clears it, an object replaces it.
+    #[serde(default, deserialize_with = "double_option")]
+    pub extra_params: Option<Option<serde_json::Value>>,
+}
+
+/// Distinguishes an absent field (`None`) from an explicit `null`
+/// (`Some(None)`). Plain `Option<Option<T>>` cannot: serde maps both to
+/// `None`, so a partial update could not be told apart from a clear.
+fn double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: serde::Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    serde::Deserialize::deserialize(deserializer).map(Some)
+}
+
+/// Rejects an override set that is not a JSON object.
+pub(crate) fn validate_extra_params(
+    extra_params: Option<&serde_json::Value>,
+) -> Result<(), ApiError> {
+    if let Some(v) = extra_params {
+        if !v.is_object() {
+            return Err(ApiError::BadRequest(
+                "extra_params must be a JSON object".to_string(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub async fn create_channel_model(
@@ -72,6 +109,8 @@ pub async fn create_channel_model(
     Json(input): Json<CreateChannelModelRequest>,
 ) -> Result<Json<ChannelModelResponse>, ApiError> {
     require_admin(&headers, &state.jwt_secret)?;
+
+    validate_extra_params(input.extra_params.as_ref())?;
 
     // channel_id is required when creating by provider
     let channel_id = input.channel_id.as_ref()
@@ -101,13 +140,16 @@ pub async fn create_channel_model(
         pricing_policy_id: input.pricing_policy_id,
         markup_ratio: ratio_to_bps(input.markup_ratio.unwrap_or(1.0)),
         enabled: input.enabled.unwrap_or(true),
-        extra_params: None,
+        extra_params: input.extra_params,
         created_at: now,
         updated_at: now,
     };
 
     let created = state.storage.create_channel_model(&cm).await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
+
+    // Apply the new binding on the next request, not on the next refresh.
+    state.registry.reload().await;
 
     Ok(Json(ChannelModelResponse::from(created)))
 }
@@ -119,6 +161,8 @@ pub async fn create_channel_model_by_channel(
     Json(input): Json<CreateChannelModelRequest>,
 ) -> Result<Json<ChannelModelResponse>, ApiError> {
     require_admin(&headers, &state.jwt_secret)?;
+
+    validate_extra_params(input.extra_params.as_ref())?;
 
     // Verify channel exists
     let _channel = state.storage.get_channel(&channel_id).await
@@ -140,13 +184,16 @@ pub async fn create_channel_model_by_channel(
         pricing_policy_id: input.pricing_policy_id,
         markup_ratio: ratio_to_bps(input.markup_ratio.unwrap_or(1.0)),
         enabled: input.enabled.unwrap_or(true),
-        extra_params: None,
+        extra_params: input.extra_params,
         created_at: now,
         updated_at: now,
     };
 
     let created = state.storage.create_channel_model(&cm).await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
+
+    // Apply the new binding on the next request, not on the next refresh.
+    state.registry.reload().await;
 
     Ok(Json(ChannelModelResponse::from(created)))
 }
@@ -197,6 +244,9 @@ pub async fn update_channel_model(
 ) -> Result<Json<ChannelModelResponse>, ApiError> {
     require_admin(&headers, &state.jwt_secret)?;
 
+    // An absent field keeps the current set, an explicit `null` clears it.
+    validate_extra_params(input.extra_params.as_ref().and_then(|v| v.as_ref()))?;
+
     let mut cm = state.storage.get_channel_model(&id).await
         .map_err(|e| ApiError::Internal(e.to_string()))?
         .ok_or(ApiError::NotFound("ChannelModel not found".to_string()))?;
@@ -216,10 +266,16 @@ pub async fn update_channel_model(
     if let Some(enabled) = input.enabled {
         cm.enabled = enabled;
     }
+    if let Some(extra_params) = input.extra_params {
+        cm.extra_params = extra_params;
+    }
     cm.updated_at = chrono::Utc::now();
 
     let updated = state.storage.update_channel_model(&cm).await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
+
+    // Apply the change on the next request, not on the next refresh.
+    state.registry.reload().await;
 
     Ok(Json(ChannelModelResponse::from(updated)))
 }
@@ -233,6 +289,9 @@ pub async fn delete_channel_model(
 
     state.storage.delete_channel_model(&id).await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
+
+    // Apply the change on the next request, not on the next refresh.
+    state.registry.reload().await;
 
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
