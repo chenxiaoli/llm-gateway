@@ -786,6 +786,22 @@ async fn process_sse_stream(
             Ok(None) => break,
             Err(e) => {
                 tracing::warn!("[PROXY] SSE upstream read error: {}", e);
+                // The upstream stream was severed — an idle gap longer than
+                // the timeout, or a transport error. Say so: a half-stream
+                // under HTTP 200 is indistinguishable from a completed one,
+                // and the audit row would record a fake success.
+                saw_error = true;
+                error_message = format!("upstream stream error: {}", e);
+                let payload = serde_json::json!({
+                    "type": "error",
+                    "error": {
+                        "type": "upstream_error",
+                        "message": error_message.clone(),
+                    },
+                });
+                let _ = tx
+                    .send(Ok(Event::default().event("error").data(payload.to_string())))
+                    .await;
                 break;
             }
         }
@@ -1009,6 +1025,38 @@ fn error_root_cause(err: &(dyn std::error::Error + 'static)) -> String {
         cause = e.source();
     }
     last
+}
+
+/// Build the client used for upstream requests.
+///
+/// The upstream timeout means different things for the two shapes of upstream
+/// response:
+///
+/// - **buffered** — the whole response is one read, so a total deadline is the
+///   right thing;
+/// - **streaming (SSE)** — the body arrives over time, so the deadline must
+///   bound the *idle gap* between chunks. reqwest's `timeout()` covers "from
+///   when the request starts connecting until the response body has
+///   finished"; with it, any generation longer than the timeout is severed
+///   mid-flight while the client still sees HTTP 200 (issue #14).
+///   `read_timeout()` applies to each read and resets after a successful
+///   one, so a stream that keeps producing stays open while a stalled one is
+///   still cut off.
+fn build_upstream_client(
+    timeout: Duration,
+    is_stream: bool,
+    proxy: Option<reqwest::Proxy>,
+) -> Result<reqwest::Client, reqwest::Error> {
+    let mut builder = reqwest::Client::builder().connect_timeout(timeout);
+    if let Some(proxy) = proxy {
+        builder = builder.proxy(proxy);
+    }
+    if is_stream {
+        builder = builder.read_timeout(timeout);
+    } else {
+        builder = builder.timeout(timeout);
+    }
+    builder.build()
 }
 
 /// Whether a fallback candidate's response counts as "served".
@@ -1909,9 +1957,7 @@ async fn proxy_route_and_forward(
     // a hanging upstream hung the request forever — and the fallback chain,
     // which exists for exactly that case, never got a chance to run.
     let upstream_timeout = Duration::from_secs(state.system_info.upstream_timeout_secs.max(1));
-    let default_client = reqwest::Client::builder()
-        .timeout(upstream_timeout)
-        .build()
+    let default_client = build_upstream_client(upstream_timeout, is_stream, None)
         .map_err(|e| ApiError::Internal(e.to_string()))?;
     let mut last_error = String::new();
 
@@ -1986,11 +2032,7 @@ async fn proxy_route_and_forward(
             Some(proxy_url) => {
                 match reqwest::Proxy::all(proxy_url) {
                     Ok(proxy) => {
-                        match reqwest::Client::builder()
-                            .proxy(proxy)
-                            .timeout(upstream_timeout)
-                            .build()
-                        {
+                        match build_upstream_client(upstream_timeout, is_stream, Some(proxy)) {
                             Ok(c) => c,
                             Err(e) => {
                                 let proxy_build_latency_ms = proxy_build_start.elapsed().as_millis() as i64;

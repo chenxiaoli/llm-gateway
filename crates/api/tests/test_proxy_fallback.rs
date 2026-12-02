@@ -99,6 +99,9 @@ struct FakeResponse {
     content_type: String,
     /// Delay before answering — used to hang the upstream on purpose.
     delay: Duration,
+    /// When set, the body is delivered as this many chunks, `interval_ms`
+    /// apart — a stream that keeps producing, slowly.
+    chunks: Option<(usize, u64)>,
 }
 
 impl FakeResponse {
@@ -108,6 +111,7 @@ impl FakeResponse {
             body: body.to_string(),
             content_type: "application/json".to_string(),
             delay: Duration::ZERO,
+            chunks: None,
         }
     }
 
@@ -117,6 +121,7 @@ impl FakeResponse {
             body: body.to_string(),
             content_type: "application/json".to_string(),
             delay: Duration::from_millis(delay_ms),
+            chunks: None,
         }
     }
 
@@ -127,6 +132,19 @@ impl FakeResponse {
             body: body.to_string(),
             content_type: "text/event-stream".to_string(),
             delay: Duration::ZERO,
+            chunks: None,
+        }
+    }
+
+    /// A server-sent-events response whose body arrives in `chunks` pieces,
+    /// `interval_ms` apart — a stream that keeps producing, slowly.
+    fn sse_chunked(body: &str, chunks: usize, interval_ms: u64) -> Self {
+        FakeResponse {
+            status: 200,
+            body: body.to_string(),
+            content_type: "text/event-stream".to_string(),
+            delay: Duration::ZERO,
+            chunks: Some((chunks, interval_ms)),
         }
     }
 }
@@ -221,10 +239,40 @@ async fn upstream_handler(
         body: format!("{{\"served_by\":\"{}\"}}", model),
         content_type: "application/json".to_string(),
         delay: Duration::ZERO,
+        chunks: None,
     });
 
     if !response.delay.is_zero() {
         tokio::time::sleep(response.delay).await;
+    }
+
+    // A chunked body: the pieces arrive `interval_ms` apart, so the client
+    // sees a stream that keeps producing.
+    if let Some((chunk_count, interval_ms)) = response.chunks {
+        let body = response.body.clone();
+        let bytes_per_chunk = (body.len() + chunk_count - 1) / chunk_count.max(1);
+        let stream = futures::stream::unfold(0u32, move |state| {
+            let body = body.clone();
+            async move {
+                if state as usize >= chunk_count {
+                    return None;
+                }
+                let start = (state as usize) * bytes_per_chunk;
+                let end = (start + bytes_per_chunk).min(body.len());
+                let piece = body[start..end].to_string();
+                // The first piece arrives immediately (time-to-first-token);
+                // the gap applies between the pieces that follow.
+                if state > 0 {
+                    tokio::time::sleep(Duration::from_millis(interval_ms)).await;
+                }
+                Some((Ok::<Bytes, std::io::Error>(Bytes::from(piece)), state + 1))
+            }
+        });
+        return Response::builder()
+            .status(response.status)
+            .header("content-type", response.content_type.clone())
+            .body(axum::body::Body::from_stream(stream))
+            .unwrap();
     }
 
     Response::builder()
@@ -1995,4 +2043,83 @@ async fn a_key_without_a_fallback_config_does_not_see_the_aliases() {
         models
     );
     assert!(models.iter().any(|m| m == "minimax-m3.1-flash"));
+}
+
+// ── Streaming and the upstream timeout ──────────────────────────────────────
+
+/// A stream that keeps producing, slowly, must not be severed by the
+/// upstream timeout: the timeout bounds the *idle gap* between chunks, not
+/// the wall-clock length of the generation.
+///
+/// (Issue #14: the timeout was applied as reqwest's total request deadline —
+/// "from when the request starts connecting until the response body has
+/// finished" — which cut every generation longer than the deadline at ~30 s
+/// while still answering HTTP 200.)
+#[tokio::test]
+async fn a_slow_stream_is_not_truncated_by_the_upstream_timeout() {
+    let fixture = fixture(FixtureOptions {
+        responses_c1: HashMap::from([(
+            "glm-5.1".to_string(),
+            FakeResponse::sse_chunked(
+                "data: {\"chunk\":1}\n\ndata: {\"chunk\":2}\n\ndata: {\"chunk\":3}\n\ndata: {\"chunk\":4}\n\ndata: {\"chunk\":5}\n\n",
+                5,
+                400,
+            ),
+        )]),
+        // The whole generation takes ~2 s — longer than the timeout — but no
+        // single gap between chunks exceeds it.
+        upstream_timeout_secs: 1,
+        ..FixtureOptions::new()
+    })
+    .await;
+
+    let (status, body) = proxy_stream_request(fixture.state.clone(), "glm-5.1").await;
+
+    assert_eq!(status, 200);
+    for chunk in 1..=5 {
+        assert!(
+            body.contains(&format!("\"chunk\":{}", chunk)),
+            "chunk {} never arrived — the stream was truncated: {:?}",
+            chunk,
+            body
+        );
+    }
+}
+
+/// A genuinely stalled upstream is still cut off by the timeout — but the
+/// client must be told, instead of being handed a half-stream under HTTP 200.
+#[tokio::test]
+async fn a_stalled_stream_is_cut_off_and_the_client_is_told() {
+    let fixture = fixture(FixtureOptions {
+        responses_c1: HashMap::from([(
+            "glm-5.1".to_string(),
+            FakeResponse::sse_chunked("data: {\"chunk\":1}\n\n", 5, 2_000),
+        )]),
+        // The upstream stalls for 2 s between chunks — longer than the timeout.
+        upstream_timeout_secs: 1,
+        ..FixtureOptions::new()
+    })
+    .await;
+
+    let (status, body) = proxy_stream_request(fixture.state.clone(), "glm-5.1").await;
+
+    assert_eq!(status, 200);
+    assert!(
+        body.contains("event: error") || body.contains("\"type\":\"error\""),
+        "the client must be told the stream failed: {:?}",
+        body
+    );
+    assert!(
+        !body.contains("\"chunk\":5"),
+        "the stalled stream must not be forwarded in full: {:?}",
+        body
+    );
+
+    // The audit row records the failure, not a fake success.
+    let audits = audits(&fixture);
+    assert_eq!(audits.len(), 1);
+    assert_eq!(
+        audits[0].status_code, 502,
+        "a severed stream must be audited as a failure"
+    );
 }
