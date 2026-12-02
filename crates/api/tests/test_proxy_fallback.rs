@@ -18,12 +18,13 @@ use axum::response::Response;
 use axum::routing::any;
 use axum::Router;
 
-use llm_gateway_api::proxy::proxy_with_protocol;
+use llm_gateway_api::proxy::{proxy_with_protocol, ChannelModelEnriched, ProxyProtocol};
 use llm_gateway_api::{AppState, ChannelRegistry, ResolvedChannel, SystemInfo};
 use llm_gateway_auth::hash_api_key;
 use llm_gateway_nats_publisher::{AuditEvent, EventPublisher, StreamStatusInfo, UsageEvent};
 use llm_gateway_ratelimit::RateLimiter;
 use llm_gateway_storage::*;
+use uuid::Uuid;
 
 use common::mock_storage::MockStorage;
 
@@ -44,6 +45,72 @@ impl ChannelRegistry for EmptyRegistry {
     }
     async fn resolve(&self, _channel_id: &str) -> Option<ResolvedChannel> {
         None
+    }
+    async fn reload(&self) {}
+    fn disable_channel_model(&self, channel_id: &str, model_name: &str, until: Instant) {
+        self.broken
+            .lock()
+            .unwrap()
+            .insert((channel_id.to_string(), model_name.to_lowercase()), until);
+    }
+    fn is_circuit_broken(&self, channel_id: &str, model_name: &str) -> bool {
+        let key = (channel_id.to_string(), model_name.to_lowercase());
+        match self.broken.lock().unwrap().get(&key) {
+            Some(until) => Instant::now() < *until,
+            None => false,
+        }
+    }
+}
+
+/// Registry that resolves models from its cache — the shape `do_reload`
+/// produces — so the proxy takes the cache-hit path instead of routing
+/// through the database.
+#[derive(Default)]
+struct CachedRegistry {
+    /// Model name (lower case) → the cached channels serving it.
+    by_model: Mutex<HashMap<String, Vec<ResolvedChannel>>>,
+    broken: Mutex<HashMap<(String, String), Instant>>,
+}
+
+impl CachedRegistry {
+    fn new(channels: Vec<ResolvedChannel>) -> Self {
+        let mut by_model: HashMap<String, Vec<ResolvedChannel>> = HashMap::new();
+        for channel in channels {
+            for model in channel.model_overrides.keys() {
+                by_model
+                    .entry(model.clone())
+                    .or_default()
+                    .push(channel.clone());
+            }
+        }
+        for candidates in by_model.values_mut() {
+            candidates.sort_by_key(|c| c.priority);
+        }
+        CachedRegistry {
+            by_model: Mutex::new(by_model),
+            ..Default::default()
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl ChannelRegistry for CachedRegistry {
+    async fn resolve_by_model(&self, model: &str) -> Vec<ResolvedChannel> {
+        self.by_model
+            .lock()
+            .unwrap()
+            .get(&model.to_lowercase())
+            .cloned()
+            .unwrap_or_default()
+    }
+    async fn resolve(&self, channel_id: &str) -> Option<ResolvedChannel> {
+        self.by_model
+            .lock()
+            .unwrap()
+            .values()
+            .flatten()
+            .find(|c| c.channel_id.to_string() == channel_id)
+            .cloned()
     }
     async fn reload(&self) {}
     fn disable_channel_model(&self, channel_id: &str, model_name: &str, until: Instant) {
@@ -136,6 +203,8 @@ impl FakeResponse {
 struct RecordedRequest {
     path: String,
     model: String,
+    /// The raw request body the upstream received.
+    body: String,
     x_api_key: Option<String>,
     anthropic_version: Option<String>,
 }
@@ -203,6 +272,7 @@ async fn upstream_handler(
     requests.lock().unwrap().push(RecordedRequest {
         path: uri.path().to_string(),
         model: model.clone(),
+        body: String::from_utf8_lossy(&body).to_string(),
         x_api_key: headers
             .get("x-api-key")
             .and_then(|v| v.to_str().ok())
@@ -278,6 +348,13 @@ struct FixtureOptions {
     /// The models of the key's fallback group (the first one is the entry
     /// point, the rest are the candidates).
     fallback_group: Vec<String>,
+    /// Resolve the model from the registry cache (the production path)
+    /// instead of routing through the database.
+    registry_cache_hit: bool,
+    /// The request-parameter overrides the channel-model binding carries.
+    /// Applied to the bindings the fixture creates and to the per-model
+    /// entries of the registry cache — they are the same binding.
+    extra_params: Option<serde_json::Value>,
 }
 
 impl FixtureOptions {
@@ -307,6 +384,8 @@ impl FixtureOptions {
                 "glm-5.1".to_string(),
                 "minimax-m3.1-flash".to_string(),
             ],
+            registry_cache_hit: false,
+            extra_params: None,
         }
     }
 }
@@ -325,6 +404,40 @@ fn per_token_pricing(id: &str) -> PricingPolicy {
         }),
         created_at: chrono::Utc::now(),
         updated_at: chrono::Utc::now(),
+    }
+}
+
+/// The channel the fixture's registry cache holds: it serves every
+/// registered model and carries the per-model enrichment `do_reload` puts
+/// into the cache.
+fn cached_channel(options: &FixtureOptions, upstream: &FakeUpstream) -> ResolvedChannel {
+    let mut model_overrides = HashMap::new();
+    for model in &options.registered_models {
+        model_overrides.insert(
+            model.to_lowercase(),
+            ChannelModelEnriched {
+                upstream_model_name: None,
+                pricing_policy_id: None,
+                markup_ratio: options.markup_ratio,
+                extra_params: options.extra_params.clone(),
+            },
+        );
+    }
+    ResolvedChannel {
+        channel_id: Uuid::parse_str(CH1).unwrap(),
+        provider_id: "p-1".to_string(),
+        name: "channel-1".to_string(),
+        endpoint_openai: Some(upstream.base_url.clone()),
+        endpoint_anthropic: Some(upstream.base_url.clone()),
+        upstream_api_key: "upstream-key".to_string(),
+        adapter: ProxyProtocol::OpenAI,
+        timeout_ms: 60_000,
+        priority: 1,
+        weight: None,
+        model_overrides,
+        proxy_url: None,
+        group_id: None,
+        available_hours: None,
     }
 }
 
@@ -484,7 +597,7 @@ async fn fixture(options: FixtureOptions) -> Fixture {
             pricing_policy_id: None,
             markup_ratio: options.markup_ratio,
             enabled: options.disabled_channel_model != Some(channel_id),
-            extra_params: None,
+            extra_params: options.extra_params.clone(),
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
         });
@@ -506,13 +619,22 @@ async fn fixture(options: FixtureOptions) -> Fixture {
 
     let publisher = Arc::new(RecordingPublisher::default());
 
+    let registry: Arc<dyn ChannelRegistry> = if options.registry_cache_hit {
+        Arc::new(CachedRegistry::new(vec![cached_channel(
+            &options,
+            &upstream_c1,
+        )]))
+    } else {
+        Arc::new(EmptyRegistry::default())
+    };
+
     let state = Arc::new(AppState {
         storage: Arc::new(storage) as Arc<dyn Storage>,
         rate_limiter: Arc::new(RateLimiter::new(60)),
         jwt_secret: "test".to_string(),
         encryption_key: [0u8; 32],
         nats_publisher: Some(publisher.clone() as Arc<dyn EventPublisher>),
-        registry: Arc::new(EmptyRegistry::default()),
+        registry,
         system_info: SystemInfo {
             server_bind_address: "127.0.0.1:0".to_string(),
             database_driver: "memory".to_string(),
@@ -532,17 +654,22 @@ async fn fixture(options: FixtureOptions) -> Fixture {
 }
 
 async fn proxy_request(state: Arc<AppState>, model: &str) -> (u16, String) {
+    let body = format!(
+        "{{\"model\":\"{}\",\"messages\":[{{\"role\":\"user\",\"content\":\"hi\"}}]}}",
+        model
+    );
+    proxy_request_with_body(state, &body).await
+}
+
+/// A request with a caller-supplied body.
+async fn proxy_request_with_body(state: Arc<AppState>, body: &str) -> (u16, String) {
     let mut headers = HeaderMap::new();
     headers.insert(
         "authorization",
         format!("Bearer {}", RAW_KEY).parse().unwrap(),
     );
-    let body = format!(
-        "{{\"model\":\"{}\",\"messages\":[{{\"role\":\"user\",\"content\":\"hi\"}}]}}",
-        model
-    );
 
-    match proxy_with_protocol(axum::extract::State(state), headers, body).await {
+    match proxy_with_protocol(axum::extract::State(state), headers, body.to_string()).await {
         Ok(response) => {
             let status = response.status().as_u16();
             let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
@@ -1745,6 +1872,99 @@ async fn the_routing_failure_audit_row_explains_why_routing_failed() {
         "the route must say why routing failed: {:?}",
         routes[0]
     );
+}
+
+// ── Per-model request parameter overrides ──────────────────────────────────
+
+/// The client's body: it explicitly disables thinking and carries a second
+/// key inside `thinking` that the binding's override must not inherit.
+const CLIENT_BODY: &str = concat!(
+    r#"{"model":"glm-5.1","thinking":{"type":"disabled","budget_tokens":100},"#,
+    r#""messages":[{"role":"user","content":"hi"}]}"#
+);
+
+/// The body the fake upstream received, parsed.
+fn received_body(fixture: &Fixture) -> serde_json::Value {
+    let requests = fixture.upstream_c1.requests();
+    assert_eq!(requests.len(), 1, "the upstream must be called once");
+    serde_json::from_str(&requests[0].body).expect("the upstream received JSON")
+}
+
+#[tokio::test]
+async fn the_override_reaches_the_upstream_instead_of_the_clients_value() {
+    // The client sends {"model":"glm-5.1","thinking":{"type":"disabled"}};
+    // the binding carries {"thinking":{"type":"adaptive"}}.
+    let fixture = fixture(FixtureOptions {
+        responses_c1: HashMap::from([(
+            "glm-5.1".to_string(),
+            FakeResponse::new(200, "{\"served_by\":\"glm\"}"),
+        )]),
+        extra_params: Some(serde_json::json!({"thinking": {"type": "adaptive"}})),
+        ..FixtureOptions::new()
+    })
+    .await;
+
+    let (status, _body) = proxy_request_with_body(fixture.state.clone(), CLIENT_BODY).await;
+    assert_eq!(status, 200);
+
+    let received = received_body(&fixture);
+    assert_eq!(
+        received["thinking"],
+        serde_json::json!({"type": "adaptive"})
+    );
+    assert_ne!(received["thinking"]["type"], serde_json::json!("disabled"));
+
+    // The audit keeps the client's body — the override only shapes the
+    // request the upstream receives.
+    let audits = audits(&fixture);
+    assert_eq!(audits.len(), 1);
+    assert!(
+        audits[0].request_body.contains("\"disabled\""),
+        "the audit must record the client's body: {}",
+        audits[0].request_body
+    );
+}
+
+#[tokio::test]
+async fn the_override_also_applies_on_the_registry_cache_path() {
+    // The database holds no binding for the model, so the request can only be
+    // served through the registry cache — the ResolvedChannel's
+    // model_overrides carry the set, exactly as `do_reload` leaves them.
+    let fixture = fixture(FixtureOptions {
+        responses_c1: HashMap::from([(
+            "glm-5.1".to_string(),
+            FakeResponse::new(200, "{\"served_by\":\"glm\"}"),
+        )]),
+        // Only the requested model is registered: neither the database nor
+        // the fallback chain can serve the request — only the cache can.
+        registered_models: vec!["glm-5.1".to_string()],
+        bindings: Vec::new(),
+        registry_cache_hit: true,
+        extra_params: Some(serde_json::json!({"thinking": {"type": "adaptive"}})),
+        ..FixtureOptions::new()
+    })
+    .await;
+
+    let (status, _body) = proxy_request_with_body(fixture.state.clone(), CLIENT_BODY).await;
+    assert_eq!(status, 200);
+
+    let received = received_body(&fixture);
+    assert_eq!(
+        received["thinking"],
+        serde_json::json!({"type": "adaptive"})
+    );
+    assert_ne!(received["thinking"]["type"], serde_json::json!("disabled"));
+
+    // The cached channel served the request — the database holds no binding
+    // for the model, so no other route could have served it.
+    let audits = audits(&fixture);
+    assert_eq!(audits.len(), 1);
+    let routes = audits[0]
+        .routes
+        .as_ref()
+        .expect("the routes must be recorded");
+    assert_eq!(routes.len(), 1);
+    assert_eq!(routes[0].channel_id, CH1);
 }
 
 // ── /v1/models fallback aliases ───────────────────────────────────────────
