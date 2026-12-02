@@ -18,13 +18,12 @@ use axum::response::Response;
 use axum::routing::any;
 use axum::Router;
 
-use llm_gateway_api::proxy::{proxy_with_protocol, ChannelModelEnriched, ProxyProtocol};
-use llm_gateway_api::{AppState, ChannelRegistry, ResolvedChannel, SystemInfo};
+use llm_gateway_api::proxy::proxy_with_protocol;
+use llm_gateway_api::{AppState, ChannelRegistry, InMemoryChannelRegistry, ResolvedChannel, SystemInfo};
 use llm_gateway_auth::hash_api_key;
 use llm_gateway_nats_publisher::{AuditEvent, EventPublisher, StreamStatusInfo, UsageEvent};
 use llm_gateway_ratelimit::RateLimiter;
 use llm_gateway_storage::*;
-use uuid::Uuid;
 
 use common::mock_storage::MockStorage;
 
@@ -45,72 +44,6 @@ impl ChannelRegistry for EmptyRegistry {
     }
     async fn resolve(&self, _channel_id: &str) -> Option<ResolvedChannel> {
         None
-    }
-    async fn reload(&self) {}
-    fn disable_channel_model(&self, channel_id: &str, model_name: &str, until: Instant) {
-        self.broken
-            .lock()
-            .unwrap()
-            .insert((channel_id.to_string(), model_name.to_lowercase()), until);
-    }
-    fn is_circuit_broken(&self, channel_id: &str, model_name: &str) -> bool {
-        let key = (channel_id.to_string(), model_name.to_lowercase());
-        match self.broken.lock().unwrap().get(&key) {
-            Some(until) => Instant::now() < *until,
-            None => false,
-        }
-    }
-}
-
-/// Registry that resolves models from its cache — the shape `do_reload`
-/// produces — so the proxy takes the cache-hit path instead of routing
-/// through the database.
-#[derive(Default)]
-struct CachedRegistry {
-    /// Model name (lower case) → the cached channels serving it.
-    by_model: Mutex<HashMap<String, Vec<ResolvedChannel>>>,
-    broken: Mutex<HashMap<(String, String), Instant>>,
-}
-
-impl CachedRegistry {
-    fn new(channels: Vec<ResolvedChannel>) -> Self {
-        let mut by_model: HashMap<String, Vec<ResolvedChannel>> = HashMap::new();
-        for channel in channels {
-            for model in channel.model_overrides.keys() {
-                by_model
-                    .entry(model.clone())
-                    .or_default()
-                    .push(channel.clone());
-            }
-        }
-        for candidates in by_model.values_mut() {
-            candidates.sort_by_key(|c| c.priority);
-        }
-        CachedRegistry {
-            by_model: Mutex::new(by_model),
-            ..Default::default()
-        }
-    }
-}
-
-#[async_trait::async_trait]
-impl ChannelRegistry for CachedRegistry {
-    async fn resolve_by_model(&self, model: &str) -> Vec<ResolvedChannel> {
-        self.by_model
-            .lock()
-            .unwrap()
-            .get(&model.to_lowercase())
-            .cloned()
-            .unwrap_or_default()
-    }
-    async fn resolve(&self, channel_id: &str) -> Option<ResolvedChannel> {
-        self.by_model
-            .lock()
-            .unwrap()
-            .values()
-            .flatten()
-            .find(|c| c.channel_id.to_string() == channel_id)
-            .cloned()
     }
     async fn reload(&self) {}
     fn disable_channel_model(&self, channel_id: &str, model_name: &str, until: Instant) {
@@ -348,12 +281,14 @@ struct FixtureOptions {
     /// The models of the key's fallback group (the first one is the entry
     /// point, the rest are the candidates).
     fallback_group: Vec<String>,
-    /// Resolve the model from the registry cache (the production path)
-    /// instead of routing through the database.
-    registry_cache_hit: bool,
+    /// Build the production channel registry over the fixture's storage
+    /// (`InMemoryChannelRegistry` + a reload), so the request is routed
+    /// through the registry cache — the path almost every production
+    /// request takes.
+    production_registry: bool,
     /// The request-parameter overrides the channel-model binding carries.
-    /// Applied to the bindings the fixture creates and to the per-model
-    /// entries of the registry cache — they are the same binding.
+    /// Applied to the bindings the fixture creates — the production registry
+    /// picks them up from there.
     extra_params: Option<serde_json::Value>,
 }
 
@@ -384,7 +319,7 @@ impl FixtureOptions {
                 "glm-5.1".to_string(),
                 "minimax-m3.1-flash".to_string(),
             ],
-            registry_cache_hit: false,
+            production_registry: false,
             extra_params: None,
         }
     }
@@ -407,42 +342,11 @@ fn per_token_pricing(id: &str) -> PricingPolicy {
     }
 }
 
-/// The channel the fixture's registry cache holds: it serves every
-/// registered model and carries the per-model enrichment `do_reload` puts
-/// into the cache.
-fn cached_channel(options: &FixtureOptions, upstream: &FakeUpstream) -> ResolvedChannel {
-    let mut model_overrides = HashMap::new();
-    for model in &options.registered_models {
-        model_overrides.insert(
-            model.to_lowercase(),
-            ChannelModelEnriched {
-                upstream_model_name: None,
-                pricing_policy_id: None,
-                markup_ratio: options.markup_ratio,
-                extra_params: options.extra_params.clone(),
-            },
-        );
-    }
-    ResolvedChannel {
-        channel_id: Uuid::parse_str(CH1).unwrap(),
-        provider_id: "p-1".to_string(),
-        name: "channel-1".to_string(),
-        endpoint_openai: Some(upstream.base_url.clone()),
-        endpoint_anthropic: Some(upstream.base_url.clone()),
-        upstream_api_key: "upstream-key".to_string(),
-        adapter: ProxyProtocol::OpenAI,
-        timeout_ms: 60_000,
-        priority: 1,
-        weight: None,
-        model_overrides,
-        proxy_url: None,
-        group_id: None,
-        available_hours: None,
-    }
-}
-
 struct Fixture {
     state: Arc<AppState>,
+    /// The storage the fixture seeded — the same storage the production
+    /// registry reads its cache from.
+    storage: Arc<MockStorage>,
     publisher: Arc<RecordingPublisher>,
     /// The upstream behind channel-1.
     upstream_c1: FakeUpstream,
@@ -457,7 +361,7 @@ async fn fixture(options: FixtureOptions) -> Fixture {
     let upstream_c1 = FakeUpstream::start(options.responses_c1.clone()).await;
     let upstream_c2 = FakeUpstream::start(options.responses_c2.clone()).await;
 
-    let storage = MockStorage::default();
+    let storage = Arc::new(MockStorage::default());
 
     if let Some(group) = options.user_group {
         storage.users.lock().unwrap().push(User {
@@ -619,17 +523,24 @@ async fn fixture(options: FixtureOptions) -> Fixture {
 
     let publisher = Arc::new(RecordingPublisher::default());
 
-    let registry: Arc<dyn ChannelRegistry> = if options.registry_cache_hit {
-        Arc::new(CachedRegistry::new(vec![cached_channel(
-            &options,
-            &upstream_c1,
-        )]))
+    // The production registry: it reads the very same storage the fixture
+    // seeded and fills its cache from it, exactly as the gateway does at
+    // boot. The cache path (registry hit) is the path almost every
+    // production request takes, so the tests must exercise it as built.
+    let registry: Arc<dyn ChannelRegistry> = if options.production_registry {
+        let registry = InMemoryChannelRegistry::new(
+            storage.clone() as Arc<dyn Storage>,
+            [0u8; 32],
+            Duration::from_secs(60),
+        );
+        registry.reload().await;
+        Arc::new(registry)
     } else {
         Arc::new(EmptyRegistry::default())
     };
 
     let state = Arc::new(AppState {
-        storage: Arc::new(storage) as Arc<dyn Storage>,
+        storage: storage.clone() as Arc<dyn Storage>,
         rate_limiter: Arc::new(RateLimiter::new(60)),
         jwt_secret: "test".to_string(),
         encryption_key: [0u8; 32],
@@ -647,6 +558,7 @@ async fn fixture(options: FixtureOptions) -> Fixture {
 
     Fixture {
         state,
+        storage,
         publisher,
         upstream_c1,
         upstream_c2,
@@ -1926,10 +1838,38 @@ async fn the_override_reaches_the_upstream_instead_of_the_clients_value() {
 }
 
 #[tokio::test]
+async fn the_registry_cache_carries_the_bindings_override_set() {
+    // The registry cache is filled by `do_reload` from the very same rows
+    // the storage holds. The binding's override set must survive that hop —
+    // without it the feature is dead for every request the cache serves.
+    let fixture = fixture(FixtureOptions {
+        registered_models: vec!["glm-5.1".to_string()],
+        bindings: vec![(CH1, "glm-5.1")],
+        production_registry: true,
+        extra_params: Some(serde_json::json!({"thinking": {"type": "adaptive"}})),
+        ..FixtureOptions::new()
+    })
+    .await;
+
+    let resolved = fixture.state.registry.resolve_by_model("glm-5.1").await;
+    assert_eq!(resolved.len(), 1, "the cache must hold the channel");
+    let enriched = resolved[0]
+        .model_overrides
+        .get("glm-5.1")
+        .expect("the cache must hold the model's binding");
+    assert_eq!(
+        enriched.extra_params,
+        Some(serde_json::json!({"thinking": {"type": "adaptive"}})),
+        "the reload must carry the binding's override set into the cache"
+    );
+}
+
+#[tokio::test]
 async fn the_override_also_applies_on_the_registry_cache_path() {
-    // The database holds no binding for the model, so the request can only be
-    // served through the registry cache — the ResolvedChannel's
-    // model_overrides carry the set, exactly as `do_reload` leaves them.
+    // The registry cache is the path almost every production request takes,
+    // and it is built by `do_reload` from the storage rows. The binding is
+    // removed from the storage after the reload, so only the cache can
+    // serve the request — the override set must have survived the reload.
     let fixture = fixture(FixtureOptions {
         responses_c1: HashMap::from([(
             "glm-5.1".to_string(),
@@ -1938,12 +1878,16 @@ async fn the_override_also_applies_on_the_registry_cache_path() {
         // Only the requested model is registered: neither the database nor
         // the fallback chain can serve the request — only the cache can.
         registered_models: vec!["glm-5.1".to_string()],
-        bindings: Vec::new(),
-        registry_cache_hit: true,
+        bindings: vec![(CH1, "glm-5.1")],
+        production_registry: true,
         extra_params: Some(serde_json::json!({"thinking": {"type": "adaptive"}})),
         ..FixtureOptions::new()
     })
     .await;
+
+    // The database no longer holds the binding: the request can only be
+    // served through the registry cache.
+    fixture.storage.channel_models.lock().unwrap().clear();
 
     let (status, _body) = proxy_request_with_body(fixture.state.clone(), CLIENT_BODY).await;
     assert_eq!(status, 200);

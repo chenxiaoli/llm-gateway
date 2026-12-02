@@ -76,7 +76,7 @@ impl Storage for MockStorage {
     }
 
     async fn list_providers(&self) -> Result<Vec<Provider>, Box<dyn std::error::Error + Send + Sync>> {
-        panic!("MockStorage::list_providers is not implemented by this test double");
+        Ok(self.providers.lock().unwrap().clone())
     }
 
     async fn update_provider(&self, provider: &Provider) -> Result<Provider, Box<dyn std::error::Error + Send + Sync>> {
@@ -227,7 +227,7 @@ impl Storage for MockStorage {
     }
 
     async fn list_channel_models(&self) -> Result<Vec<ChannelModel>, Box<dyn std::error::Error + Send + Sync>> {
-        panic!("MockStorage::list_channel_models is not implemented by this test double");
+        Ok(self.channel_models.lock().unwrap().clone())
     }
 
     async fn list_channel_models_by_channel(&self, channel_id: &str) -> Result<Vec<ChannelModel>, Box<dyn std::error::Error + Send + Sync>> {
