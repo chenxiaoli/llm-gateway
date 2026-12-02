@@ -341,7 +341,7 @@ export default function ProviderDetail() {
               <Toggle checked={modelEnabled} onChange={setModelEnabled} />
             </div>
           )}
-          <Button variant="primary" type="submit" loading={createModelMutation.isPending || updateModelMutation.isPending}>{editingChannelModel ? t('common.save') : t('common.create')}</Button>
+          <Button variant="primary" type="submit" disabled={paramsError != null} loading={createModelMutation.isPending || updateModelMutation.isPending}>{editingChannelModel ? t('common.save') : t('common.create')}</Button>
         </form>
       </Modal>
 
