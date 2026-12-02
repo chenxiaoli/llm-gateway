@@ -515,14 +515,26 @@ struct PgChannelModelRow {
 impl From<PgChannelModelRow> for ChannelModel {
     fn from(r: PgChannelModelRow) -> Self {
         // A malformed value in the column must not fail the query: parse it
-        // once here and fall back to None with a warning.
-        let extra_params = r.extra_params.and_then(|raw| match serde_json::from_str(&raw) {
-            Ok(v) => Some(v),
-            Err(e) => {
-                tracing::warn!("[STORAGE] channel_model {} has malformed extra_params: {}", r.id, e);
-                None
-            }
-        });
+        // once here and fall back to None with a warning. A valid JSON value
+        // that is not an object is treated the same way — the request merge
+        // can only apply object members, so anything else is ignored (and
+        // the request goes out unmodified).
+        let extra_params =
+            r.extra_params
+                .and_then(|raw| match serde_json::from_str::<serde_json::Value>(&raw) {
+                    Ok(v) if v.is_object() => Some(v),
+                    Ok(v) => {
+                        tracing::warn!(
+                            "[STORAGE] channel_model {} has a non-object extra_params value ({}); ignoring it",
+                            r.id, v
+                        );
+                        None
+                    }
+                    Err(e) => {
+                        tracing::warn!("[STORAGE] channel_model {} has malformed extra_params: {}", r.id, e);
+                        None
+                    }
+                });
 
         ChannelModel {
             id: r.id,
@@ -2789,6 +2801,33 @@ mod tests {
             updated_at: chrono::Utc::now(),
         };
         assert!(ChannelModel::from(row).extra_params.is_none());
+    }
+
+    #[test]
+    fn a_non_object_extra_params_row_yields_none_instead_of_failing() {
+        // Valid JSON that is not an object carries no overrides: the merge
+        // can only apply object members. It is ignored like malformed JSON,
+        // so the request goes out unmodified.
+        for raw in ["[1, 2]", "\"thinking\"", "42", "null"] {
+            let row = PgChannelModelRow {
+                id: "cm-1".into(),
+                channel_id: "c-1".into(),
+                model_id: "m-1".into(),
+                upstream_model_name: None,
+                priority_override: None,
+                pricing_policy_id: None,
+                markup_ratio: 10_000,
+                enabled: true,
+                extra_params: Some(raw.into()),
+                created_at: chrono::Utc::now(),
+                updated_at: chrono::Utc::now(),
+            };
+            assert!(
+                ChannelModel::from(row).extra_params.is_none(),
+                "'{}' is not an object and must be ignored",
+                raw
+            );
+        }
     }
 
     #[test]

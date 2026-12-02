@@ -1450,7 +1450,7 @@ async fn proxy_inner(
 }
 
 /// One request parameter a binding's override replaced.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 struct ParamOverride {
     /// The key the override replaced.
     key: String,

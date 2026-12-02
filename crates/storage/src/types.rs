@@ -474,7 +474,8 @@ pub struct ChannelModel {
     pub enabled: bool,
     /// Request-body overrides applied to every upstream request routed
     /// through this binding. Each key replaces the client's value for that
-    /// key, whole.
+    /// key, whole. A JSON object — anything else is ignored (with a
+    /// warning) when the row is read.
     pub extra_params: Option<serde_json::Value>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
