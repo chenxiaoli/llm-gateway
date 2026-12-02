@@ -1445,16 +1445,46 @@ async fn proxy_inner(
     .await
 }
 
+/// Apply the binding's request-parameter overrides to the upstream body.
+///
+/// Each key in `extra_params` replaces the client's value for that key,
+/// whole — a deep merge would leave stale keys (a client's
+/// `thinking.budget_tokens`) inside a replaced object. Returns the names of
+/// the keys that were replaced, for logging.
+fn apply_request_param_overrides(
+    body: &mut serde_json::Value,
+    extra_params: &serde_json::Value,
+) -> Vec<String> {
+    let mut replaced = Vec::new();
+    let Some(overrides) = extra_params.as_object() else {
+        return replaced;
+    };
+    let Some(target) = body.as_object_mut() else {
+        return replaced;
+    };
+    for (key, value) in overrides {
+        target.insert(key.clone(), value.clone());
+        replaced.push(key.clone());
+    }
+    replaced
+}
+
 /// Builds the upstream request body from the parsed client request:
 /// rewrites the model name to the channel's upstream model name (if mapped)
 /// and injects `stream_options: {"include_usage": true}` for streaming
 /// chat-completions requests so usage reaches us in the final SSE frame.
+///
+/// `extra_params` is the channel-model binding's set of request-parameter
+/// overrides. Every key it carries replaces the client's value for that key
+/// (see `apply_request_param_overrides`), whatever protocol the channel
+/// serves.
 fn prepare_upstream_body(
     protocol: ProxyProtocol,
     req_json: &serde_json::Value,
     upstream_name: &str,
     model_name: &str,
     is_stream: bool,
+    extra_params: Option<&serde_json::Value>,
     fallback_body: &str,
 ) -> String {
     let mut modified = req_json.clone();
@@ -1472,6 +1502,15 @@ fn prepare_upstream_body(
             obj.insert(
                 "stream_options".to_string(),
                 serde_json::json!({"include_usage": true}),
+            );
+        }
+    }
+    if let Some(extra_params) = extra_params {
+        let replaced = apply_request_param_overrides(&mut modified, extra_params);
+        if !replaced.is_empty() {
+            tracing::info!(
+                "[PROXY] Applied request parameter overrides: {}",
+                replaced.join(", ")
             );
         }
     }
@@ -1852,6 +1891,7 @@ async fn proxy_route_and_forward(
             upstream_name,
             &model_name,
             is_stream,
+            channel_model.extra_params.as_ref(),
             &body,
         );
 
@@ -2812,6 +2852,7 @@ mod tests {
             "gpt-4o",
             "gpt-4o",
             true,
+            None,
             "{}",
         );
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
@@ -2827,6 +2868,7 @@ mod tests {
             "gpt-4o",
             "gpt-4o",
             true,
+            None,
             "{}",
         );
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
@@ -2842,11 +2884,68 @@ mod tests {
             "gpt-4o-2024-11-20",
             "gpt-4o",
             false,
+            None,
             "{}",
         );
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(v["model"], serde_json::json!("gpt-4o-2024-11-20"));
         assert_eq!(v["input"], serde_json::json!("hi"));
+    }
+
+    #[test]
+    fn an_override_replaces_the_clients_value_for_that_key() {
+        let req = serde_json::json!({"model": "glm-5.1", "thinking": {"type": "disabled"}});
+        let extra = serde_json::json!({"thinking": {"type": "adaptive"}});
+        let out = prepare_upstream_body(
+            ProxyProtocol::OpenAI, &req, "glm-5.1", "glm-5.1", false, Some(&extra), "{}",
+        );
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["thinking"], serde_json::json!({"type": "adaptive"}));
+    }
+
+    #[test]
+    fn an_override_replaces_the_whole_value_and_leaves_no_stale_keys() {
+        // A deep merge would leave the client's budget_tokens behind.
+        let req = serde_json::json!({"model": "glm-5.1", "thinking": {"type": "disabled", "budget_tokens": 100}});
+        let extra = serde_json::json!({"thinking": {"type": "adaptive"}});
+        let out = prepare_upstream_body(
+            ProxyProtocol::OpenAI, &req, "glm-5.1", "glm-5.1", false, Some(&extra), "{}",
+        );
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["thinking"], serde_json::json!({"type": "adaptive"}));
+    }
+
+    #[test]
+    fn an_override_adds_a_key_the_client_did_not_send() {
+        let req = serde_json::json!({"model": "glm-5.1"});
+        let extra = serde_json::json!({"reasoning_split": true});
+        let out = prepare_upstream_body(
+            ProxyProtocol::OpenAI, &req, "glm-5.1", "glm-5.1", false, Some(&extra), "{}",
+        );
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["reasoning_split"], serde_json::json!(true));
+    }
+
+    #[test]
+    fn without_an_override_set_the_body_is_untouched() {
+        let req = serde_json::json!({"model": "glm-5.1", "thinking": {"type": "disabled"}});
+        let out = prepare_upstream_body(
+            ProxyProtocol::OpenAI, &req, "glm-5.1", "glm-5.1", false, None, "{}",
+        );
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["thinking"], serde_json::json!({"type": "disabled"}));
+    }
+
+    #[test]
+    fn the_model_rename_and_the_override_apply_together() {
+        let req = serde_json::json!({"model": "glm-5.1", "thinking": {"type": "disabled"}});
+        let extra = serde_json::json!({"thinking": {"type": "adaptive"}});
+        let out = prepare_upstream_body(
+            ProxyProtocol::OpenAI, &req, "MiniMax-M3.1", "glm-5.1", false, Some(&extra), "{}",
+        );
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["model"], serde_json::json!("MiniMax-M3.1"));
+        assert_eq!(v["thinking"], serde_json::json!({"type": "adaptive"}));
     }
 
     #[test]
