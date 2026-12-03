@@ -614,7 +614,19 @@ pub async fn test_channel(
         .unwrap_or_else(|_| channel.api_key.clone());
 
     let is_stream = query.stream.unwrap_or(false);
-    let client = reqwest::Client::new();
+    // The test request goes to a real upstream, so it needs the same timeout
+    // the proxy uses — without one, a hung upstream hung the admin request
+    // with it. A streaming test bounds the idle gap between chunks; a
+    // buffered one bounds the whole response.
+    let upstream_timeout = std::time::Duration::from_secs(
+        state.system_info.upstream_timeout_secs.max(1),
+    );
+    let client = crate::proxy::build_upstream_client(upstream_timeout, is_stream, None)
+        .map_err(|e| ApiError::Internal(format!("Client build error: {}", e)))?;
+    // No request-level timeout: reqwest lets a request timeout override the
+    // client's, so a hardcoded one here would silently replace the configured
+    // upstream timeout (and, for a streaming test, turn it back into a total
+    // deadline).
     let mut results = Vec::new();
 
     for endpoint_key in endpoint_keys {
@@ -657,8 +669,7 @@ pub async fn test_channel(
                 .post(&upstream_url)
                 .header("x-api-key", &api_key)
                 .header("anthropic-version", "2023-06-01")
-                .header("Content-Type", "application/json")
-                .timeout(std::time::Duration::from_secs(30));
+                .header("Content-Type", "application/json");
             if is_stream {
                 req = req.header("Accept", "text/event-stream");
             }
@@ -675,8 +686,7 @@ pub async fn test_channel(
             let mut req = client
                 .post(&upstream_url)
                 .header("Authorization", format!("Bearer {}", api_key))
-                .header("Content-Type", "application/json")
-                .timeout(std::time::Duration::from_secs(30));
+                .header("Content-Type", "application/json");
             if is_stream {
                 req = req.header("Accept", "text/event-stream");
             }
@@ -808,7 +818,14 @@ pub async fn test_channel(
                 latency_ms,
                 model: model_name.clone(),
                 endpoint_key: endpoint_key.to_string(),
-                error: Some(e.to_string()),
+                // Include the root cause: reqwest's own message for a timeout
+                // is only "error sending request for url (...)", which does not
+                // tell the operator that the upstream timed out.
+                error: Some(format!(
+                    "{} ({})",
+                    e,
+                    crate::proxy::error_root_cause(&e)
+                )),
                 response_data: None,
             },
         };
