@@ -109,6 +109,9 @@ pub struct CreateChannelModelInput {
     pub pricing_policy_id: Option<String>,
     pub markup_ratio: Option<f64>,
     pub enabled: Option<bool>,
+    /// Request-body overrides applied to every upstream request routed
+    /// through this binding. Must be a JSON object.
+    pub extra_params: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -158,6 +161,11 @@ pub async fn create_channel(
     }
     if name.len() > 100 {
         return Err(ApiError::BadRequest("Channel name must be at most 100 characters".to_string()));
+    }
+
+    // Reject a malformed override set before anything is written.
+    for m in input.models.iter().flatten() {
+        crate::management::channel_models::validate_extra_params(m.extra_params.as_ref())?;
     }
 
     state
@@ -214,6 +222,7 @@ pub async fn create_channel(
                 pricing_policy_id: m.pricing_policy_id.clone(),
                 markup_ratio: ratio_to_bps(m.markup_ratio.unwrap_or(1.0)),
                 enabled: m.enabled.unwrap_or(true),
+                extra_params: m.extra_params.clone(),
                 created_at: now,
                 updated_at: now,
             }

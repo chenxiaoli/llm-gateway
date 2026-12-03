@@ -1,6 +1,6 @@
 [package]
 name = "llm-gateway-storage"
-version = "1.9.1"
+version = "1.9.2"
 edition = "2021"
 
 [dependencies]
@@ -12,3 +12,4 @@ thiserror = { workspace = true }
 tokio = { workspace = true }
 async-trait = { workspace = true }
 sqlx = { workspace = true }
+tracing = { workspace = true }

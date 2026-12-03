@@ -19,7 +19,7 @@ use axum::routing::any;
 use axum::Router;
 
 use llm_gateway_api::proxy::proxy_with_protocol;
-use llm_gateway_api::{AppState, ChannelRegistry, ResolvedChannel, SystemInfo};
+use llm_gateway_api::{AppState, ChannelRegistry, InMemoryChannelRegistry, ResolvedChannel, SystemInfo};
 use llm_gateway_auth::hash_api_key;
 use llm_gateway_nats_publisher::{AuditEvent, EventPublisher, StreamStatusInfo, UsageEvent};
 use llm_gateway_ratelimit::RateLimiter;
@@ -99,6 +99,9 @@ struct FakeResponse {
     content_type: String,
     /// Delay before answering — used to hang the upstream on purpose.
     delay: Duration,
+    /// When set, the body is delivered as this many chunks, `interval_ms`
+    /// apart — a stream that keeps producing, slowly.
+    chunks: Option<(usize, u64)>,
 }
 
 impl FakeResponse {
@@ -108,6 +111,7 @@ impl FakeResponse {
             body: body.to_string(),
             content_type: "application/json".to_string(),
             delay: Duration::ZERO,
+            chunks: None,
         }
     }
 
@@ -117,6 +121,7 @@ impl FakeResponse {
             body: body.to_string(),
             content_type: "application/json".to_string(),
             delay: Duration::from_millis(delay_ms),
+            chunks: None,
         }
     }
 
@@ -127,6 +132,19 @@ impl FakeResponse {
             body: body.to_string(),
             content_type: "text/event-stream".to_string(),
             delay: Duration::ZERO,
+            chunks: None,
+        }
+    }
+
+    /// A server-sent-events response whose body arrives in `chunks` pieces,
+    /// `interval_ms` apart — a stream that keeps producing, slowly.
+    fn sse_chunked(body: &str, chunks: usize, interval_ms: u64) -> Self {
+        FakeResponse {
+            status: 200,
+            body: body.to_string(),
+            content_type: "text/event-stream".to_string(),
+            delay: Duration::ZERO,
+            chunks: Some((chunks, interval_ms)),
         }
     }
 }
@@ -136,6 +154,8 @@ impl FakeResponse {
 struct RecordedRequest {
     path: String,
     model: String,
+    /// The raw request body the upstream received.
+    body: String,
     x_api_key: Option<String>,
     anthropic_version: Option<String>,
 }
@@ -203,6 +223,7 @@ async fn upstream_handler(
     requests.lock().unwrap().push(RecordedRequest {
         path: uri.path().to_string(),
         model: model.clone(),
+        body: String::from_utf8_lossy(&body).to_string(),
         x_api_key: headers
             .get("x-api-key")
             .and_then(|v| v.to_str().ok())
@@ -218,10 +239,40 @@ async fn upstream_handler(
         body: format!("{{\"served_by\":\"{}\"}}", model),
         content_type: "application/json".to_string(),
         delay: Duration::ZERO,
+        chunks: None,
     });
 
     if !response.delay.is_zero() {
         tokio::time::sleep(response.delay).await;
+    }
+
+    // A chunked body: the pieces arrive `interval_ms` apart, so the client
+    // sees a stream that keeps producing.
+    if let Some((chunk_count, interval_ms)) = response.chunks {
+        let body = response.body.clone();
+        let bytes_per_chunk = (body.len() + chunk_count - 1) / chunk_count.max(1);
+        let stream = futures::stream::unfold(0u32, move |state| {
+            let body = body.clone();
+            async move {
+                if state as usize >= chunk_count {
+                    return None;
+                }
+                let start = (state as usize) * bytes_per_chunk;
+                let end = (start + bytes_per_chunk).min(body.len());
+                let piece = body[start..end].to_string();
+                // The first piece arrives immediately (time-to-first-token);
+                // the gap applies between the pieces that follow.
+                if state > 0 {
+                    tokio::time::sleep(Duration::from_millis(interval_ms)).await;
+                }
+                Some((Ok::<Bytes, std::io::Error>(Bytes::from(piece)), state + 1))
+            }
+        });
+        return Response::builder()
+            .status(response.status)
+            .header("content-type", response.content_type.clone())
+            .body(axum::body::Body::from_stream(stream))
+            .unwrap();
     }
 
     Response::builder()
@@ -278,6 +329,15 @@ struct FixtureOptions {
     /// The models of the key's fallback group (the first one is the entry
     /// point, the rest are the candidates).
     fallback_group: Vec<String>,
+    /// Build the production channel registry over the fixture's storage
+    /// (`InMemoryChannelRegistry` + a reload), so the request is routed
+    /// through the registry cache — the path almost every production
+    /// request takes.
+    production_registry: bool,
+    /// The request-parameter overrides the channel-model binding carries.
+    /// Applied to the bindings the fixture creates — the production registry
+    /// picks them up from there.
+    extra_params: Option<serde_json::Value>,
 }
 
 impl FixtureOptions {
@@ -307,6 +367,8 @@ impl FixtureOptions {
                 "glm-5.1".to_string(),
                 "minimax-m3.1-flash".to_string(),
             ],
+            production_registry: false,
+            extra_params: None,
         }
     }
 }
@@ -330,6 +392,9 @@ fn per_token_pricing(id: &str) -> PricingPolicy {
 
 struct Fixture {
     state: Arc<AppState>,
+    /// The storage the fixture seeded — the same storage the production
+    /// registry reads its cache from.
+    storage: Arc<MockStorage>,
     publisher: Arc<RecordingPublisher>,
     /// The upstream behind channel-1.
     upstream_c1: FakeUpstream,
@@ -344,7 +409,7 @@ async fn fixture(options: FixtureOptions) -> Fixture {
     let upstream_c1 = FakeUpstream::start(options.responses_c1.clone()).await;
     let upstream_c2 = FakeUpstream::start(options.responses_c2.clone()).await;
 
-    let storage = MockStorage::default();
+    let storage = Arc::new(MockStorage::default());
 
     if let Some(group) = options.user_group {
         storage.users.lock().unwrap().push(User {
@@ -484,6 +549,7 @@ async fn fixture(options: FixtureOptions) -> Fixture {
             pricing_policy_id: None,
             markup_ratio: options.markup_ratio,
             enabled: options.disabled_channel_model != Some(channel_id),
+            extra_params: options.extra_params.clone(),
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
         });
@@ -505,13 +571,29 @@ async fn fixture(options: FixtureOptions) -> Fixture {
 
     let publisher = Arc::new(RecordingPublisher::default());
 
+    // The production registry: it reads the very same storage the fixture
+    // seeded and fills its cache from it, exactly as the gateway does at
+    // boot. The cache path (registry hit) is the path almost every
+    // production request takes, so the tests must exercise it as built.
+    let registry: Arc<dyn ChannelRegistry> = if options.production_registry {
+        let registry = InMemoryChannelRegistry::new(
+            storage.clone() as Arc<dyn Storage>,
+            [0u8; 32],
+            Duration::from_secs(60),
+        );
+        registry.reload().await;
+        Arc::new(registry)
+    } else {
+        Arc::new(EmptyRegistry::default())
+    };
+
     let state = Arc::new(AppState {
-        storage: Arc::new(storage) as Arc<dyn Storage>,
+        storage: storage.clone() as Arc<dyn Storage>,
         rate_limiter: Arc::new(RateLimiter::new(60)),
         jwt_secret: "test".to_string(),
         encryption_key: [0u8; 32],
         nats_publisher: Some(publisher.clone() as Arc<dyn EventPublisher>),
-        registry: Arc::new(EmptyRegistry::default()),
+        registry,
         system_info: SystemInfo {
             server_bind_address: "127.0.0.1:0".to_string(),
             database_driver: "memory".to_string(),
@@ -524,6 +606,7 @@ async fn fixture(options: FixtureOptions) -> Fixture {
 
     Fixture {
         state,
+        storage,
         publisher,
         upstream_c1,
         upstream_c2,
@@ -531,17 +614,22 @@ async fn fixture(options: FixtureOptions) -> Fixture {
 }
 
 async fn proxy_request(state: Arc<AppState>, model: &str) -> (u16, String) {
+    let body = format!(
+        "{{\"model\":\"{}\",\"messages\":[{{\"role\":\"user\",\"content\":\"hi\"}}]}}",
+        model
+    );
+    proxy_request_with_body(state, &body).await
+}
+
+/// A request with a caller-supplied body.
+async fn proxy_request_with_body(state: Arc<AppState>, body: &str) -> (u16, String) {
     let mut headers = HeaderMap::new();
     headers.insert(
         "authorization",
         format!("Bearer {}", RAW_KEY).parse().unwrap(),
     );
-    let body = format!(
-        "{{\"model\":\"{}\",\"messages\":[{{\"role\":\"user\",\"content\":\"hi\"}}]}}",
-        model
-    );
 
-    match proxy_with_protocol(axum::extract::State(state), headers, body).await {
+    match proxy_with_protocol(axum::extract::State(state), headers, body.to_string()).await {
         Ok(response) => {
             let status = response.status().as_u16();
             let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
@@ -1746,6 +1834,131 @@ async fn the_routing_failure_audit_row_explains_why_routing_failed() {
     );
 }
 
+// ── Per-model request parameter overrides ──────────────────────────────────
+
+/// The client's body: it explicitly disables thinking and carries a second
+/// key inside `thinking` that the binding's override must not inherit.
+const CLIENT_BODY: &str = concat!(
+    r#"{"model":"glm-5.1","thinking":{"type":"disabled","budget_tokens":100},"#,
+    r#""messages":[{"role":"user","content":"hi"}]}"#
+);
+
+/// The body the fake upstream received, parsed.
+fn received_body(fixture: &Fixture) -> serde_json::Value {
+    let requests = fixture.upstream_c1.requests();
+    assert_eq!(requests.len(), 1, "the upstream must be called once");
+    serde_json::from_str(&requests[0].body).expect("the upstream received JSON")
+}
+
+#[tokio::test]
+async fn the_override_reaches_the_upstream_instead_of_the_clients_value() {
+    // The client sends {"model":"glm-5.1","thinking":{"type":"disabled"}};
+    // the binding carries {"thinking":{"type":"adaptive"}}.
+    let fixture = fixture(FixtureOptions {
+        responses_c1: HashMap::from([(
+            "glm-5.1".to_string(),
+            FakeResponse::new(200, "{\"served_by\":\"glm\"}"),
+        )]),
+        extra_params: Some(serde_json::json!({"thinking": {"type": "adaptive"}})),
+        ..FixtureOptions::new()
+    })
+    .await;
+
+    let (status, _body) = proxy_request_with_body(fixture.state.clone(), CLIENT_BODY).await;
+    assert_eq!(status, 200);
+
+    let received = received_body(&fixture);
+    assert_eq!(
+        received["thinking"],
+        serde_json::json!({"type": "adaptive"})
+    );
+    assert_ne!(received["thinking"]["type"], serde_json::json!("disabled"));
+
+    // The audit keeps the client's body — the override only shapes the
+    // request the upstream receives.
+    let audits = audits(&fixture);
+    assert_eq!(audits.len(), 1);
+    assert!(
+        audits[0].request_body.contains("\"disabled\""),
+        "the audit must record the client's body: {}",
+        audits[0].request_body
+    );
+}
+
+#[tokio::test]
+async fn the_registry_cache_carries_the_bindings_override_set() {
+    // The registry cache is filled by `do_reload` from the very same rows
+    // the storage holds. The binding's override set must survive that hop —
+    // without it the feature is dead for every request the cache serves.
+    let fixture = fixture(FixtureOptions {
+        registered_models: vec!["glm-5.1".to_string()],
+        bindings: vec![(CH1, "glm-5.1")],
+        production_registry: true,
+        extra_params: Some(serde_json::json!({"thinking": {"type": "adaptive"}})),
+        ..FixtureOptions::new()
+    })
+    .await;
+
+    let resolved = fixture.state.registry.resolve_by_model("glm-5.1").await;
+    assert_eq!(resolved.len(), 1, "the cache must hold the channel");
+    let enriched = resolved[0]
+        .model_overrides
+        .get("glm-5.1")
+        .expect("the cache must hold the model's binding");
+    assert_eq!(
+        enriched.extra_params,
+        Some(serde_json::json!({"thinking": {"type": "adaptive"}})),
+        "the reload must carry the binding's override set into the cache"
+    );
+}
+
+#[tokio::test]
+async fn the_override_also_applies_on_the_registry_cache_path() {
+    // The registry cache is the path almost every production request takes,
+    // and it is built by `do_reload` from the storage rows. The binding is
+    // removed from the storage after the reload, so only the cache can
+    // serve the request — the override set must have survived the reload.
+    let fixture = fixture(FixtureOptions {
+        responses_c1: HashMap::from([(
+            "glm-5.1".to_string(),
+            FakeResponse::new(200, "{\"served_by\":\"glm\"}"),
+        )]),
+        // Only the requested model is registered: neither the database nor
+        // the fallback chain can serve the request — only the cache can.
+        registered_models: vec!["glm-5.1".to_string()],
+        bindings: vec![(CH1, "glm-5.1")],
+        production_registry: true,
+        extra_params: Some(serde_json::json!({"thinking": {"type": "adaptive"}})),
+        ..FixtureOptions::new()
+    })
+    .await;
+
+    // The database no longer holds the binding: the request can only be
+    // served through the registry cache.
+    fixture.storage.channel_models.lock().unwrap().clear();
+
+    let (status, _body) = proxy_request_with_body(fixture.state.clone(), CLIENT_BODY).await;
+    assert_eq!(status, 200);
+
+    let received = received_body(&fixture);
+    assert_eq!(
+        received["thinking"],
+        serde_json::json!({"type": "adaptive"})
+    );
+    assert_ne!(received["thinking"]["type"], serde_json::json!("disabled"));
+
+    // The cached channel served the request — the database holds no binding
+    // for the model, so no other route could have served it.
+    let audits = audits(&fixture);
+    assert_eq!(audits.len(), 1);
+    let routes = audits[0]
+        .routes
+        .as_ref()
+        .expect("the routes must be recorded");
+    assert_eq!(routes.len(), 1);
+    assert_eq!(routes[0].channel_id, CH1);
+}
+
 // ── /v1/models fallback aliases ───────────────────────────────────────────
 
 /// GET /v1/models for the key of the fixture.
@@ -1830,4 +2043,83 @@ async fn a_key_without_a_fallback_config_does_not_see_the_aliases() {
         models
     );
     assert!(models.iter().any(|m| m == "minimax-m3.1-flash"));
+}
+
+// ── Streaming and the upstream timeout ──────────────────────────────────────
+
+/// A stream that keeps producing, slowly, must not be severed by the
+/// upstream timeout: the timeout bounds the *idle gap* between chunks, not
+/// the wall-clock length of the generation.
+///
+/// (Issue #14: the timeout was applied as reqwest's total request deadline —
+/// "from when the request starts connecting until the response body has
+/// finished" — which cut every generation longer than the deadline at ~30 s
+/// while still answering HTTP 200.)
+#[tokio::test]
+async fn a_slow_stream_is_not_truncated_by_the_upstream_timeout() {
+    let fixture = fixture(FixtureOptions {
+        responses_c1: HashMap::from([(
+            "glm-5.1".to_string(),
+            FakeResponse::sse_chunked(
+                "data: {\"chunk\":1}\n\ndata: {\"chunk\":2}\n\ndata: {\"chunk\":3}\n\ndata: {\"chunk\":4}\n\ndata: {\"chunk\":5}\n\n",
+                5,
+                400,
+            ),
+        )]),
+        // The whole generation takes ~2 s — longer than the timeout — but no
+        // single gap between chunks exceeds it.
+        upstream_timeout_secs: 1,
+        ..FixtureOptions::new()
+    })
+    .await;
+
+    let (status, body) = proxy_stream_request(fixture.state.clone(), "glm-5.1").await;
+
+    assert_eq!(status, 200);
+    for chunk in 1..=5 {
+        assert!(
+            body.contains(&format!("\"chunk\":{}", chunk)),
+            "chunk {} never arrived — the stream was truncated: {:?}",
+            chunk,
+            body
+        );
+    }
+}
+
+/// A genuinely stalled upstream is still cut off by the timeout — but the
+/// client must be told, instead of being handed a half-stream under HTTP 200.
+#[tokio::test]
+async fn a_stalled_stream_is_cut_off_and_the_client_is_told() {
+    let fixture = fixture(FixtureOptions {
+        responses_c1: HashMap::from([(
+            "glm-5.1".to_string(),
+            FakeResponse::sse_chunked("data: {\"chunk\":1}\n\n", 5, 2_000),
+        )]),
+        // The upstream stalls for 2 s between chunks — longer than the timeout.
+        upstream_timeout_secs: 1,
+        ..FixtureOptions::new()
+    })
+    .await;
+
+    let (status, body) = proxy_stream_request(fixture.state.clone(), "glm-5.1").await;
+
+    assert_eq!(status, 200);
+    assert!(
+        body.contains("event: error") || body.contains("\"type\":\"error\""),
+        "the client must be told the stream failed: {:?}",
+        body
+    );
+    assert!(
+        !body.contains("\"chunk\":5"),
+        "the stalled stream must not be forwarded in full: {:?}",
+        body
+    );
+
+    // The audit row records the failure, not a fake success.
+    let audits = audits(&fixture);
+    assert_eq!(audits.len(), 1);
+    assert_eq!(
+        audits[0].status_code, 502,
+        "a severed stream must be audited as a failure"
+    );
 }

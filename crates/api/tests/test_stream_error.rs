@@ -97,6 +97,7 @@ async fn seed(pool: &PgPool) -> (Arc<llm_gateway_api::AppState>, Arc<RecordingRe
                 upstream_model_name: None,
                 pricing_policy_id: None,
                 markup_ratio: 0,
+                extra_params: None,
             },
         )]),
         proxy_url: None,

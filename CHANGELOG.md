@@ -4,7 +4,10 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.9.2] - 2026-12-03
+
+### Fixed
+- Streaming responses are no longer truncated by the upstream timeout. The configured `[upstream] timeout_secs` was applied as reqwest's *total* request deadline — "from when the request starts connecting until the response body has finished" — so every generation longer than the timeout (30 s by default) was severed mid-flight while the client still received HTTP 200 and a half-written SSE body with no terminal event (Anthropic clients report "empty or malformed response"). A streaming request now uses a per-read deadline, which resets after every chunk, so a stream that keeps producing stays open for as long as it produces; a genuinely stalled upstream is still cut off. Buffered responses keep the total deadline — the whole response is one read, so there the total deadline is correct. When the upstream stream *is* severed, the gateway now emits an SSE `error` event and the audit row records 502 instead of a fake 200, so a client can tell "the generation failed" from "the generation finished" and the audit log reflects it. (issue #14)
 
 ### Removed
 - The v2 (SaaS / multi-tenant) line is retired. v2 was released once (`v2.0.0`, 2026-07-07) and never deployed, and the multi-tenant machinery it carried — orgs, members, email invitations, platform-admin impersonation, per-org budgets and rate limits — is not part of the product: the gateway is self-hosted, one deployment per customer, and the site says so ("There is no SaaS, no hosted backend"). The v2 history is kept on the `archive/v2-saas` branch. Deployments still running a v2 image should move to v1.9.1 or later, which carries the whole 1.8.x line that v2.0.0 never had: per-key rate limits, per-channel provider routing, the configured upstream timeout, and the fixed model-fallback chain.

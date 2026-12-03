@@ -31,6 +31,9 @@ pub struct ChannelModelEnriched {
     pub upstream_model_name: Option<String>,
     pub pricing_policy_id: Option<String>,
     pub markup_ratio: i64,
+    /// Per-binding request-body overrides applied to every upstream request
+    /// routed through this channel-model binding.
+    pub extra_params: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug)]
@@ -230,6 +233,7 @@ impl InMemoryChannelRegistry {
                                 upstream_model_name: cm.upstream_model_name.clone(),
                                 pricing_policy_id: cm.pricing_policy_id.clone().or_else(|| channel.pricing_policy_id.clone()),
                                 markup_ratio: cm.markup_ratio,
+                                extra_params: cm.extra_params.clone(),
                             },
                         );
                     }
@@ -782,6 +786,22 @@ async fn process_sse_stream(
             Ok(None) => break,
             Err(e) => {
                 tracing::warn!("[PROXY] SSE upstream read error: {}", e);
+                // The upstream stream was severed — an idle gap longer than
+                // the timeout, or a transport error. Say so: a half-stream
+                // under HTTP 200 is indistinguishable from a completed one,
+                // and the audit row would record a fake success.
+                saw_error = true;
+                error_message = format!("upstream stream error: {}", e);
+                let payload = serde_json::json!({
+                    "type": "error",
+                    "error": {
+                        "type": "upstream_error",
+                        "message": error_message.clone(),
+                    },
+                });
+                let _ = tx
+                    .send(Ok(Event::default().event("error").data(payload.to_string())))
+                    .await;
                 break;
             }
         }
@@ -1005,6 +1025,38 @@ fn error_root_cause(err: &(dyn std::error::Error + 'static)) -> String {
         cause = e.source();
     }
     last
+}
+
+/// Build the client used for upstream requests.
+///
+/// The upstream timeout means different things for the two shapes of upstream
+/// response:
+///
+/// - **buffered** — the whole response is one read, so a total deadline is the
+///   right thing;
+/// - **streaming (SSE)** — the body arrives over time, so the deadline must
+///   bound the *idle gap* between chunks. reqwest's `timeout()` covers "from
+///   when the request starts connecting until the response body has
+///   finished"; with it, any generation longer than the timeout is severed
+///   mid-flight while the client still sees HTTP 200 (issue #14).
+///   `read_timeout()` applies to each read and resets after a successful
+///   one, so a stream that keeps producing stays open while a stalled one is
+///   still cut off.
+fn build_upstream_client(
+    timeout: Duration,
+    is_stream: bool,
+    proxy: Option<reqwest::Proxy>,
+) -> Result<reqwest::Client, reqwest::Error> {
+    let mut builder = reqwest::Client::builder().connect_timeout(timeout);
+    if let Some(proxy) = proxy {
+        builder = builder.proxy(proxy);
+    }
+    if is_stream {
+        builder = builder.read_timeout(timeout);
+    } else {
+        builder = builder.timeout(timeout);
+    }
+    builder.build()
 }
 
 /// Whether a fallback candidate's response counts as "served".
@@ -1445,16 +1497,85 @@ async fn proxy_inner(
     .await
 }
 
+/// One request parameter a binding's override replaced.
+#[derive(Debug)]
+struct ParamOverride {
+    /// The key the override replaced.
+    key: String,
+    /// The value the client sent for that key — `None` when the client did
+    /// not send the key at all.
+    client_value: Option<serde_json::Value>,
+    /// The value the override put in its place.
+    override_value: serde_json::Value,
+}
+
+/// Apply the binding's request-parameter overrides to the upstream body.
+///
+/// Each key in `extra_params` replaces the client's value for that key,
+/// whole — a deep merge would leave stale keys (a client's
+/// `thinking.budget_tokens`) inside a replaced object. Returns what each
+/// replacement did — the key, the value the client sent and the value that
+/// took its place — so the caller can log what it changed.
+fn apply_request_param_overrides(
+    body: &mut serde_json::Value,
+    extra_params: &serde_json::Value,
+) -> Vec<ParamOverride> {
+    let mut replaced = Vec::new();
+    let Some(overrides) = extra_params.as_object() else {
+        return replaced;
+    };
+    let Some(target) = body.as_object_mut() else {
+        return replaced;
+    };
+    for (key, value) in overrides {
+        let client_value = target.get(key).cloned();
+        target.insert(key.clone(), value.clone());
+        replaced.push(ParamOverride {
+            key: key.clone(),
+            client_value,
+            override_value: value.clone(),
+        });
+    }
+    replaced
+}
+
+/// Renders a request-body value for the operator-facing log: the client's
+/// own JSON text, or `<absent>` when the client did not send the key.
+fn describe_request_value(value: Option<&serde_json::Value>) -> String {
+    value
+        .map(|v| v.to_string())
+        .unwrap_or_else(|| "<absent>".to_string())
+}
+
+/// Whether an override of this key desynchronizes the gateway from the
+/// upstream.
+///
+/// The gateway derives the streaming behaviour from the *client's* body,
+/// before the overrides are applied: an override that flips `stream` makes
+/// the upstream answer with SSE while the gateway takes the buffered
+/// branch (or the other way round). The merge may correct `model` and
+/// `stream_options`, but `stream` is the gateway's own decision — a
+/// mismatch is worth a warning.
+fn is_control_flow_key(key: &str) -> bool {
+    matches!(key, "stream")
+}
+
 /// Builds the upstream request body from the parsed client request:
 /// rewrites the model name to the channel's upstream model name (if mapped)
 /// and injects `stream_options: {"include_usage": true}` for streaming
 /// chat-completions requests so usage reaches us in the final SSE frame.
+///
+/// `extra_params` is the channel-model binding's set of request-parameter
+/// overrides. Every key it carries replaces the client's value for that key
+/// (see `apply_request_param_overrides`), whatever protocol the channel
+/// serves.
 fn prepare_upstream_body(
     protocol: ProxyProtocol,
     req_json: &serde_json::Value,
     upstream_name: &str,
     model_name: &str,
     is_stream: bool,
+    extra_params: Option<&serde_json::Value>,
     fallback_body: &str,
 ) -> String {
     let mut modified = req_json.clone();
@@ -1473,6 +1594,24 @@ fn prepare_upstream_body(
                 "stream_options".to_string(),
                 serde_json::json!({"include_usage": true}),
             );
+        }
+    }
+    if let Some(extra_params) = extra_params {
+        for replaced in apply_request_param_overrides(&mut modified, extra_params) {
+            tracing::info!(
+                "[PROXY] Applied request parameter override '{}': client value {} replaced by {}",
+                replaced.key,
+                describe_request_value(replaced.client_value.as_ref()),
+                replaced.override_value,
+            );
+            if is_control_flow_key(&replaced.key) {
+                tracing::warn!(
+                    "[PROXY] Request parameter override rewrites the control-flow key '{}': the gateway handles the response as the client's body asked, not as this override asks (client value: {}, new value: {})",
+                    replaced.key,
+                    describe_request_value(replaced.client_value.as_ref()),
+                    replaced.override_value,
+                );
+            }
         }
     }
     serde_json::to_string(&modified).unwrap_or_else(|_| fallback_body.to_string())
@@ -1604,6 +1743,7 @@ async fn proxy_route_and_forward(
                     pricing_policy_id: enriched.pricing_policy_id.clone(),
                     markup_ratio: enriched.markup_ratio,
                     priority_override: None,
+                    extra_params: enriched.extra_params.clone(),
                     created_at: Utc::now(),
                     updated_at: Utc::now(),
                 };
@@ -1817,9 +1957,7 @@ async fn proxy_route_and_forward(
     // a hanging upstream hung the request forever — and the fallback chain,
     // which exists for exactly that case, never got a chance to run.
     let upstream_timeout = Duration::from_secs(state.system_info.upstream_timeout_secs.max(1));
-    let default_client = reqwest::Client::builder()
-        .timeout(upstream_timeout)
-        .build()
+    let default_client = build_upstream_client(upstream_timeout, is_stream, None)
         .map_err(|e| ApiError::Internal(e.to_string()))?;
     let mut last_error = String::new();
 
@@ -1851,6 +1989,7 @@ async fn proxy_route_and_forward(
             upstream_name,
             &model_name,
             is_stream,
+            channel_model.extra_params.as_ref(),
             &body,
         );
 
@@ -1893,11 +2032,7 @@ async fn proxy_route_and_forward(
             Some(proxy_url) => {
                 match reqwest::Proxy::all(proxy_url) {
                     Ok(proxy) => {
-                        match reqwest::Client::builder()
-                            .proxy(proxy)
-                            .timeout(upstream_timeout)
-                            .build()
-                        {
+                        match build_upstream_client(upstream_timeout, is_stream, Some(proxy)) {
                             Ok(c) => c,
                             Err(e) => {
                                 let proxy_build_latency_ms = proxy_build_start.elapsed().as_millis() as i64;
@@ -2638,6 +2773,34 @@ mod tests {
     /// Stub registry that always returns fixed channels
     pub struct StubRegistry(pub Vec<ResolvedChannel>);
 
+    /// A writer that appends everything to a shared buffer, so a test can
+    /// read back what the code under test logged.
+    struct BufferWriter(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for BufferWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Runs `f` with a tracing subscriber that collects the log output into
+    /// a string, and returns it.
+    fn capture_logs<F: FnOnce()>(f: F) -> String {
+        let buffer = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let writer = buffer.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || BufferWriter(writer.clone()))
+            .finish();
+        tracing::subscriber::with_default(subscriber, f);
+        let captured = buffer.lock().unwrap().clone();
+        String::from_utf8(captured).expect("the log is UTF-8")
+    }
+
     #[async_trait::async_trait]
     impl ChannelRegistry for StubRegistry {
         async fn resolve(&self, channel_id: &str) -> Option<ResolvedChannel> {
@@ -2673,6 +2836,7 @@ mod tests {
                     upstream_model_name: Some("gpt-4o".into()),
                     pricing_policy_id: Some("policy-1".into()),
                     markup_ratio: 15_000,
+                    extra_params: None,
                 },
             )]),
             proxy_url: None,
@@ -2732,6 +2896,7 @@ mod tests {
                     upstream_model_name: Some("claude-3-5-sonnet".into()),
                     pricing_policy_id: Some("policy-2".into()),
                     markup_ratio: 20_000,
+                    extra_params: None,
                 },
             )]),
             proxy_url: None,
@@ -2746,6 +2911,17 @@ mod tests {
         assert_eq!(resolved.adapter, ProxyProtocol::Anthropic);
         let enriched = resolved.model_overrides.get("claude-3-5-sonnet").expect("should have model override");
         assert_eq!(enriched.markup_ratio, 20_000);
+    }
+
+    #[test]
+    fn the_enriched_binding_carries_the_override_set() {
+        let enriched = ChannelModelEnriched {
+            upstream_model_name: None,
+            pricing_policy_id: None,
+            markup_ratio: 10_000,
+            extra_params: Some(serde_json::json!({"thinking": {"type": "adaptive"}})),
+        };
+        assert!(enriched.extra_params.is_some());
     }
 
     #[test]
@@ -2811,6 +2987,7 @@ mod tests {
             "gpt-4o",
             "gpt-4o",
             true,
+            None,
             "{}",
         );
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
@@ -2826,6 +3003,7 @@ mod tests {
             "gpt-4o",
             "gpt-4o",
             true,
+            None,
             "{}",
         );
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
@@ -2841,11 +3019,153 @@ mod tests {
             "gpt-4o-2024-11-20",
             "gpt-4o",
             false,
+            None,
             "{}",
         );
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(v["model"], serde_json::json!("gpt-4o-2024-11-20"));
         assert_eq!(v["input"], serde_json::json!("hi"));
+    }
+
+    #[test]
+    fn an_override_replaces_the_clients_value_for_that_key() {
+        let req = serde_json::json!({"model": "glm-5.1", "thinking": {"type": "disabled"}});
+        let extra = serde_json::json!({"thinking": {"type": "adaptive"}});
+        let out = prepare_upstream_body(
+            ProxyProtocol::OpenAI, &req, "glm-5.1", "glm-5.1", false, Some(&extra), "{}",
+        );
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["thinking"], serde_json::json!({"type": "adaptive"}));
+    }
+
+    #[test]
+    fn an_override_replaces_the_whole_value_and_leaves_no_stale_keys() {
+        // A deep merge would leave the client's budget_tokens behind.
+        let req = serde_json::json!({"model": "glm-5.1", "thinking": {"type": "disabled", "budget_tokens": 100}});
+        let extra = serde_json::json!({"thinking": {"type": "adaptive"}});
+        let out = prepare_upstream_body(
+            ProxyProtocol::OpenAI, &req, "glm-5.1", "glm-5.1", false, Some(&extra), "{}",
+        );
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["thinking"], serde_json::json!({"type": "adaptive"}));
+    }
+
+    #[test]
+    fn an_override_adds_a_key_the_client_did_not_send() {
+        let req = serde_json::json!({"model": "glm-5.1"});
+        let extra = serde_json::json!({"reasoning_split": true});
+        let out = prepare_upstream_body(
+            ProxyProtocol::OpenAI, &req, "glm-5.1", "glm-5.1", false, Some(&extra), "{}",
+        );
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["reasoning_split"], serde_json::json!(true));
+    }
+
+    #[test]
+    fn without_an_override_set_the_body_is_untouched() {
+        let req = serde_json::json!({"model": "glm-5.1", "thinking": {"type": "disabled"}});
+        let out = prepare_upstream_body(
+            ProxyProtocol::OpenAI, &req, "glm-5.1", "glm-5.1", false, None, "{}",
+        );
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["thinking"], serde_json::json!({"type": "disabled"}));
+    }
+
+    #[test]
+    fn the_model_rename_and_the_override_apply_together() {
+        let req = serde_json::json!({"model": "glm-5.1", "thinking": {"type": "disabled"}});
+        let extra = serde_json::json!({"thinking": {"type": "adaptive"}});
+        let out = prepare_upstream_body(
+            ProxyProtocol::OpenAI, &req, "MiniMax-M3.1", "glm-5.1", false, Some(&extra), "{}",
+        );
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["model"], serde_json::json!("MiniMax-M3.1"));
+        assert_eq!(v["thinking"], serde_json::json!({"type": "adaptive"}));
+    }
+
+    #[test]
+    fn the_override_log_names_the_client_value_it_replaced() {
+        // The operator must see what the gateway changed, not only which key
+        // it touched.
+        let req = serde_json::json!({"model": "glm-5.1", "thinking": {"type": "disabled"}});
+        let extra = serde_json::json!({"thinking": {"type": "adaptive"}});
+        let logs = capture_logs(|| {
+            prepare_upstream_body(
+                ProxyProtocol::OpenAI, &req, "glm-5.1", "glm-5.1", false, Some(&extra), "{}",
+            );
+        });
+        assert!(logs.contains("thinking"), "the log must name the key: {}", logs);
+        assert!(
+            logs.contains("\"disabled\""),
+            "the log must name the client value it overrode: {}",
+            logs
+        );
+        assert!(
+            logs.contains("\"adaptive\""),
+            "the log must name the value it applied: {}",
+            logs
+        );
+    }
+
+    #[test]
+    fn the_override_log_says_when_the_client_did_not_send_the_key() {
+        let req = serde_json::json!({"model": "glm-5.1"});
+        let extra = serde_json::json!({"reasoning_split": true});
+        let logs = capture_logs(|| {
+            prepare_upstream_body(
+                ProxyProtocol::OpenAI, &req, "glm-5.1", "glm-5.1", false, Some(&extra), "{}",
+            );
+        });
+        assert!(
+            logs.contains("reasoning_split"),
+            "the log must name the key: {}",
+            logs
+        );
+        assert!(
+            logs.contains("<absent>"),
+            "the log must say the client sent no value: {}",
+            logs
+        );
+    }
+
+    #[test]
+    fn an_override_that_rewrites_the_stream_flag_is_warned_about() {
+        // The gateway derives the streaming behaviour from the client's
+        // body, before the overrides are applied — an override that flips
+        // `stream` desynchronizes the gateway from the upstream.
+        let req = serde_json::json!({"model": "glm-5.1", "stream": false});
+        let extra = serde_json::json!({"stream": true});
+        let logs = capture_logs(|| {
+            prepare_upstream_body(
+                ProxyProtocol::OpenAI, &req, "glm-5.1", "glm-5.1", false, Some(&extra), "{}",
+            );
+        });
+        assert!(
+            logs.contains("WARN"),
+            "the override of a control-flow key must be warned about: {}",
+            logs
+        );
+        assert!(
+            logs.contains("'stream'"),
+            "the warning must name the key: {}",
+            logs
+        );
+    }
+
+    #[test]
+    fn an_override_of_another_key_does_not_warn_about_the_stream_flag() {
+        let req = serde_json::json!({"model": "glm-5.1"});
+        let extra = serde_json::json!({"thinking": {"type": "adaptive"}});
+        let logs = capture_logs(|| {
+            prepare_upstream_body(
+                ProxyProtocol::OpenAI, &req, "glm-5.1", "glm-5.1", false, Some(&extra), "{}",
+            );
+        });
+        assert!(
+            !logs.contains("WARN"),
+            "no warning is due for an ordinary parameter: {}",
+            logs
+        );
     }
 
     #[test]

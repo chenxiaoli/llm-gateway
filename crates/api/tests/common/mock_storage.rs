@@ -76,7 +76,7 @@ impl Storage for MockStorage {
     }
 
     async fn list_providers(&self) -> Result<Vec<Provider>, Box<dyn std::error::Error + Send + Sync>> {
-        panic!("MockStorage::list_providers is not implemented by this test double");
+        Ok(self.providers.lock().unwrap().clone())
     }
 
     async fn update_provider(&self, provider: &Provider) -> Result<Provider, Box<dyn std::error::Error + Send + Sync>> {
@@ -122,11 +122,13 @@ impl Storage for MockStorage {
     }
 
     async fn create_channel_with_models(&self, channel: &Channel, models: Vec<ChannelModel>) -> Result<Channel, Box<dyn std::error::Error + Send + Sync>> {
-        panic!("MockStorage::create_channel_with_models is not implemented by this test double");
+        self.channels.lock().unwrap().push(channel.clone());
+        self.channel_models.lock().unwrap().extend(models);
+        Ok(channel.clone())
     }
 
     async fn get_channel(&self, id: &str) -> Result<Option<Channel>, Box<dyn std::error::Error + Send + Sync>> {
-        panic!("MockStorage::get_channel is not implemented by this test double");
+        Ok(self.channels.lock().unwrap().iter().find(|c| c.id == id).cloned())
     }
 
     async fn list_channels(&self) -> Result<Vec<Channel>, Box<dyn std::error::Error + Send + Sync>> {
@@ -162,7 +164,7 @@ impl Storage for MockStorage {
     }
 
     async fn get_model_by_id(&self, id: &str) -> Result<Option<Model>, Box<dyn std::error::Error + Send + Sync>> {
-        panic!("MockStorage::get_model_by_id is not implemented by this test double");
+        Ok(self.models.lock().unwrap().iter().find(|m| m.id == id).cloned())
     }
 
     async fn get_model_by_provider(&self, provider_id: &str, name: &str) -> Result<Option<Model>, Box<dyn std::error::Error + Send + Sync>> {
@@ -216,15 +218,16 @@ impl Storage for MockStorage {
     }
 
     async fn create_channel_model(&self, cm: &ChannelModel) -> Result<ChannelModel, Box<dyn std::error::Error + Send + Sync>> {
-        panic!("MockStorage::create_channel_model is not implemented by this test double");
+        self.channel_models.lock().unwrap().push(cm.clone());
+        Ok(cm.clone())
     }
 
     async fn get_channel_model(&self, id: &str) -> Result<Option<ChannelModel>, Box<dyn std::error::Error + Send + Sync>> {
-        panic!("MockStorage::get_channel_model is not implemented by this test double");
+        Ok(self.channel_models.lock().unwrap().iter().find(|cm| cm.id == id).cloned())
     }
 
     async fn list_channel_models(&self) -> Result<Vec<ChannelModel>, Box<dyn std::error::Error + Send + Sync>> {
-        panic!("MockStorage::list_channel_models is not implemented by this test double");
+        Ok(self.channel_models.lock().unwrap().clone())
     }
 
     async fn list_channel_models_by_channel(&self, channel_id: &str) -> Result<Vec<ChannelModel>, Box<dyn std::error::Error + Send + Sync>> {
@@ -247,11 +250,19 @@ impl Storage for MockStorage {
     }
 
     async fn update_channel_model(&self, cm: &ChannelModel) -> Result<ChannelModel, Box<dyn std::error::Error + Send + Sync>> {
-        panic!("MockStorage::update_channel_model is not implemented by this test double");
+        let mut models = self.channel_models.lock().unwrap();
+        match models.iter_mut().find(|m| m.id == cm.id) {
+            Some(existing) => {
+                *existing = cm.clone();
+                Ok(cm.clone())
+            }
+            None => Err(format!("channel model '{}' not found", cm.id).into()),
+        }
     }
 
     async fn delete_channel_model(&self, id: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        panic!("MockStorage::delete_channel_model is not implemented by this test double");
+        self.channel_models.lock().unwrap().retain(|cm| cm.id != id);
+        Ok(())
     }
 
     async fn upsert_provider_models(&self, provider_id: &str, models: Vec<ProviderModel>) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
