@@ -231,7 +231,14 @@ impl Storage for MockStorage {
     }
 
     async fn list_channel_models_by_channel(&self, channel_id: &str) -> Result<Vec<ChannelModel>, Box<dyn std::error::Error + Send + Sync>> {
-        panic!("MockStorage::list_channel_models_by_channel is not implemented by this test double");
+        Ok(self
+            .channel_models
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|cm| cm.channel_id == channel_id)
+            .cloned()
+            .collect())
     }
 
     async fn get_channel_models_for_model(&self, model_id: &str) -> Result<Vec<ChannelModel>, Box<dyn std::error::Error + Send + Sync>> {

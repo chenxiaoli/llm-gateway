@@ -547,7 +547,13 @@
       "noPolicy": "无策略",
       "markupRatio": "加价比例",
       "markupHint": "应用于定价策略费用的倍率（例如 1.0 = 无加价）",
-      "enabled": "启用"
+      "enabled": "启用",
+      "requestParams": "请求参数覆盖",
+      "requestParamsPlaceholder": "例如 {\"thinking\": {\"type\": \"adaptive\"}}",
+      "requestParamsErrors": {
+        "invalidJson": "JSON 格式错误。",
+        "notAnObject": "必须是 JSON 对象。"
+      }
     },
     "editModelModal": {
       "title": "编辑 {{name}}",
@@ -558,7 +564,13 @@
       "markupHint": "应用于定价策略费用的倍率",
       "priorityOverride": "优先级覆盖",
       "priorityPlaceholder": "留空则使用通道默认值",
-      "enabled": "启用"
+      "enabled": "启用",
+      "requestParams": "请求参数覆盖",
+      "requestParamsPlaceholder": "例如 {\"thinking\": {\"type\": \"adaptive\"}}",
+      "requestParamsErrors": {
+        "invalidJson": "JSON 格式错误。",
+        "notAnObject": "必须是 JSON 对象。"
+      }
     },
     "updateApiKeyModal": {
       "title": "更新 API 密钥",

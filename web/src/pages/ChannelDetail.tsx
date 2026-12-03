@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import i18n from 'i18next';
 import { ArrowLeft, Pencil, Trash2, KeyRound, Hash, Plus, Building2, LinkIcon, Power, Eye, EyeOff, Clock, Scale, Zap } from 'lucide-react';
 import { useChannel, useUpdateChannel, useDeleteChannel, useChannelModels, useCreateChannelModel, useDeleteChannelModel, useUpdateChannelModel, useUpdateChannelApiKey, useProviderModels, useTestChannel } from '../hooks/useChannels';
+import { parseRequestParams } from '../lib/requestParams';
 import { useGroups } from '../hooks/useGroups';
 import { useProviders } from '../hooks/useProviders';
 import { useAllModels } from '../hooks/useModels';
@@ -58,6 +59,11 @@ export default function ChannelDetail() {
   const [markupRatio, setMarkupRatio] = useState('1.0');
   const [modelEnabled, setModelEnabled] = useState(true);
   const [editingModel, setEditingModel] = useState<ChannelModel | null>(null);
+  // Request-parameter overrides, per channel model.
+  const [extraParams, setExtraParams] = useState('');
+  const [editExtraParams, setEditExtraParams] = useState('');
+  const addParamsParse = parseRequestParams(extraParams);
+  const editParamsParse = parseRequestParams(editExtraParams);
 
   const [editingHours, setEditingHours] = useState(false);
   const [hoursSlots, setHoursSlots] = useState<TimeSlot[]>([]);
@@ -498,7 +504,7 @@ export default function ChannelDetail() {
                       </span>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
-                      <Button variant="ghost" size="sm" icon={<Pencil className="h-4 w-4" />} onClick={() => setEditingModel(cm)} className="cursor-pointer" />
+                      <Button variant="ghost" size="sm" icon={<Pencil className="h-4 w-4" />} onClick={() => { setEditingModel(cm); setEditExtraParams(cm.extra_params ? JSON.stringify(cm.extra_params, null, 2) : ''); }} className="cursor-pointer" />
                       <ConfirmDialog title={t('channelDetail.removeModel', { name: model?.name ?? cm.upstream_model_name })} onConfirm={() => deleteModelMutation.mutateAsync(cm.id)} okText={t('common.remove')}>
                         <Button variant="ghost" size="sm" icon={<Trash2 className="h-4 w-4" />} />
                       </ConfirmDialog>
@@ -628,12 +634,15 @@ export default function ChannelDetail() {
         <form onSubmit={async (e) => {
           e.preventDefault();
           if (!selectedModel) return;
+          const parsedParams = parseRequestParams(extraParams);
+          if (!parsedParams.ok) return;
           await createModelMutation.mutateAsync({
             model_id: selectedModel,
             upstream_model_name: upstreamModelName || undefined,
             pricing_policy_id: pricingPolicyId || undefined,
             markup_ratio: Number(markupRatio),
             enabled: modelEnabled,
+            extra_params: parsedParams.value ?? undefined,
           });
           setIsAddingModel(false);
           setSelectedModel('');
@@ -641,6 +650,7 @@ export default function ChannelDetail() {
           setPricingPolicyId('');
           setMarkupRatio('1.0');
           setModelEnabled(true);
+          setExtraParams('');
         }} className="space-y-4">
           <div className="form-control">
             <label className="label">
@@ -723,13 +733,30 @@ export default function ChannelDetail() {
             </label>
           </div>
 
+          <div className="form-control">
+            <label className="label">
+              <span className="label-text">{t('channelDetail.addModelModal.requestParams')}</span>
+            </label>
+            <textarea
+              value={extraParams}
+              onChange={(e) => setExtraParams(e.target.value)}
+              placeholder={t('channelDetail.addModelModal.requestParamsPlaceholder')}
+              rows={4}
+              spellCheck={false}
+              className="textarea textarea-bordered w-full font-mono text-sm"
+            />
+            {!addParamsParse.ok && (
+              <p className="mt-1 text-sm text-error">{t(`channelDetail.addModelModal.requestParamsErrors.${addParamsParse.error}`)}</p>
+            )}
+          </div>
+
           <div className="flex items-center justify-between">
             <span className="label-text">{t('channelDetail.addModelModal.enabled')}</span>
             <Toggle checked={modelEnabled} onChange={setModelEnabled} />
           </div>
 
           <div className="flex gap-2 pt-2">
-            <Button variant="primary" type="submit" loading={createModelMutation.isPending}>
+            <Button variant="primary" type="submit" disabled={!addParamsParse.ok} loading={createModelMutation.isPending}>
               {t('channelDetail.addModel')}
             </Button>
             <Button variant="ghost" type="button" onClick={() => setIsAddingModel(false)}>
@@ -744,6 +771,8 @@ export default function ChannelDetail() {
         <form onSubmit={async (e) => {
           e.preventDefault();
           if (!editingModel) return;
+          const parsedParams = parseRequestParams(editExtraParams);
+          if (!parsedParams.ok) return;
           await updateModelMutation.mutateAsync({
             id: editingModel.id,
             input: {
@@ -752,6 +781,7 @@ export default function ChannelDetail() {
               markup_ratio: Number((document.getElementById('edit-markup') as HTMLInputElement).value),
               priority_override: (document.getElementById('edit-priority') as HTMLInputElement).value ? Number((document.getElementById('edit-priority') as HTMLInputElement).value) : undefined,
               enabled: (document.getElementById('edit-enabled') as HTMLInputElement).checked,
+              extra_params: parsedParams.value,
             },
           });
           setEditingModel(null);
@@ -783,6 +813,23 @@ export default function ChannelDetail() {
                 <option key={p.id} value={p.id}>{p.name}</option>
               ))}
             </select>
+          </div>
+
+          <div className="form-control">
+            <label className="label">
+              <span className="label-text">{t('channelDetail.editModelModal.requestParams')}</span>
+            </label>
+            <textarea
+              value={editExtraParams}
+              onChange={(e) => setEditExtraParams(e.target.value)}
+              placeholder={t('channelDetail.editModelModal.requestParamsPlaceholder')}
+              rows={4}
+              spellCheck={false}
+              className="textarea textarea-bordered w-full font-mono text-sm"
+            />
+            {!editParamsParse.ok && (
+              <p className="mt-1 text-sm text-error">{t(`channelDetail.editModelModal.requestParamsErrors.${editParamsParse.error}`)}</p>
+            )}
           </div>
 
           <div className="form-control">
@@ -826,7 +873,7 @@ export default function ChannelDetail() {
           </div>
 
           <div className="flex gap-2 pt-2">
-            <Button variant="primary" type="submit" loading={updateModelMutation.isPending}>
+            <Button variant="primary" type="submit" disabled={!editParamsParse.ok} loading={updateModelMutation.isPending}>
               {t('common.save')}
             </Button>
             <Button variant="ghost" type="button" onClick={() => setEditingModel(null)}>

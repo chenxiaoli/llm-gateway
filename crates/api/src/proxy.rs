@@ -1017,7 +1017,7 @@ struct ClientError {
 
 /// The innermost cause of an error — e.g. "operation timed out" for a reqwest
 /// timeout, whose own message is only "error sending request for url (...)".
-fn error_root_cause(err: &(dyn std::error::Error + 'static)) -> String {
+pub(crate) fn error_root_cause(err: &(dyn std::error::Error + 'static)) -> String {
     let mut cause = err.source();
     let mut last = err.to_string();
     while let Some(e) = cause {
@@ -1042,7 +1042,7 @@ fn error_root_cause(err: &(dyn std::error::Error + 'static)) -> String {
 ///   `read_timeout()` applies to each read and resets after a successful
 ///   one, so a stream that keeps producing stays open while a stalled one is
 ///   still cut off.
-fn build_upstream_client(
+pub(crate) fn build_upstream_client(
     timeout: Duration,
     is_stream: bool,
     proxy: Option<reqwest::Proxy>,
@@ -2707,14 +2707,18 @@ async fn responses_aux_forward(
     let request_path = format!("/v1/responses/{}{}", response_id, path_suffix);
     let upstream_url = channel.upstream_url(&request_path, ProxyProtocol::OpenaiResponses);
 
-    let mut builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(30));
-    if let Some(proxy_url) = &channel.proxy_url {
-        let proxy = reqwest::Proxy::all(proxy_url)
-            .map_err(|e| ApiError::UpstreamError(502, format!("Invalid proxy URL: {}", e)))?;
-        builder = builder.proxy(proxy);
-    }
-    let client = builder
-        .build()
+    // The aux endpoints are buffered requests (fetch or cancel a stored
+    // response), so the total deadline is the right shape — but it must be the
+    // *configured* one, not a hardcoded 30 seconds.
+    let upstream_timeout = Duration::from_secs(state.system_info.upstream_timeout_secs.max(1));
+    let proxy = match &channel.proxy_url {
+        Some(proxy_url) => Some(
+            reqwest::Proxy::all(proxy_url)
+                .map_err(|e| ApiError::UpstreamError(502, format!("Invalid proxy URL: {}", e)))?,
+        ),
+        None => None,
+    };
+    let client = build_upstream_client(upstream_timeout, false, proxy)
         .map_err(|e| ApiError::UpstreamError(502, format!("Client build error: {}", e)))?;
 
     let start = Instant::now();

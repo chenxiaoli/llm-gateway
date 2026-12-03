@@ -547,7 +547,13 @@
       "noPolicy": "No policy",
       "markupRatio": "Markup Ratio",
       "markupHint": "Multiplier applied to pricing policy cost (e.g., 1.0 = no markup)",
-      "enabled": "Enabled"
+      "enabled": "Enabled",
+      "requestParams": "Request Parameter Overrides",
+      "requestParamsPlaceholder": "e.g. {\"thinking\": {\"type\": \"adaptive\"}}",
+      "requestParamsErrors": {
+        "invalidJson": "Invalid JSON.",
+        "notAnObject": "Must be a JSON object."
+      }
     },
     "editModelModal": {
       "title": "Edit {{name}}",
@@ -558,7 +564,13 @@
       "markupHint": "Multiplier applied to pricing policy cost",
       "priorityOverride": "Priority Override",
       "priorityPlaceholder": "Leave blank to use channel default",
-      "enabled": "Enabled"
+      "enabled": "Enabled",
+      "requestParams": "Request Parameter Overrides",
+      "requestParamsPlaceholder": "e.g. {\"thinking\": {\"type\": \"adaptive\"}}",
+      "requestParamsErrors": {
+        "invalidJson": "Invalid JSON.",
+        "notAnObject": "Must be a JSON object."
+      }
     },
     "updateApiKeyModal": {
       "title": "Update API Key",
