@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.9.3] - 2026-12-03
 
 ### Fixed
 - The admin "test channel" action no longer hangs on a stalled upstream. It built its HTTP client with `reqwest::Client::new()` — no timeout at all — and each request carried its own hardcoded 30-second timeout, so an upstream that never answered kept the admin request waiting forever. It now uses the configured `[upstream] timeout_secs`, and the error it reports names the root cause ("operation timed out") instead of reqwest's "error sending request for url (...)".
