@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- The admin usage list shows the API key's name instead of a truncated id, the same way the logs list now does. The name is resolved when the row is read — usage rows carry a foreign key to `api_keys`, so the key is always there to look up.
+
 ## [1.9.4] - 2026-12-07
 
 ### Added
