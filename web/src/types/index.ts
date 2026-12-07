@@ -175,6 +175,8 @@ export interface AuditLogSummary {
   id: string;
   request_id: string | null;
   key_id: string;
+  /** The name of the API key; null when the key has been deleted since. */
+  key_name: string | null;
   model_name: string;
   provider_id: string;
   channel_id: string | null;
