@@ -291,7 +291,9 @@ export default function Usage() {
                       <td className="font-mono text-[13px] text-base-content/55">
                         {new Date(item.created_at).toLocaleString()}
                       </td>
-                      <td className="font-mono text-sm text-base-content/55">{item.key_id.substring(0, 8)}...</td>
+                      <td className="font-mono text-sm text-base-content/55" title={item.key_id}>
+                        {item.key_name ?? `${item.key_id.substring(0, 8)}...`}
+                      </td>
                       <td className="font-mono text-sm font-medium">{item.model_name}</td>
                       <td><Badge variant={protocolBadgeVariant(item.protocol)}>{item.protocol}</Badge></td>
                       <td className="font-mono text-sm text-right text-base-content/55">{(item.input_tokens ?? 0).toLocaleString()}</td>

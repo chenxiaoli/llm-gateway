@@ -67,6 +67,8 @@ async fn run_usage_worker(storage: Arc<dyn Storage>, nats: Arc<llm_gateway_nats_
         };
 
         let record = UsageRecord {
+            // The key's name is resolved when the row is read, not stored.
+            key_name: None,
             id: event.id,
             request_id: Some(event.request_id),
             key_id: event.key_id,

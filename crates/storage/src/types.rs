@@ -528,6 +528,10 @@ pub struct UsageRecord {
     pub id: String,
     pub request_id: Option<String>,
     pub key_id: String,
+    /// The name of the API key that made the request. Resolved when the row
+    /// is read; None for rows written before the key had a name or when the
+    /// key has been deleted since.
+    pub key_name: Option<String>,
     pub model_name: String,
     pub provider_id: String,
     pub channel_id: Option<String>,

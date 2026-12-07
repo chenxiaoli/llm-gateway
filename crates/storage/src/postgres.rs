@@ -160,6 +160,7 @@ struct PgUsageRow {
     id: String,
     request_id: Option<String>,
     key_id: String,
+    key_name: Option<String>,
     model_name: String,
     provider_id: String,
     channel_id: Option<String>,
@@ -181,6 +182,7 @@ impl From<PgUsageRow> for UsageRecord {
             id: r.id,
             request_id: r.request_id,
             key_id: r.key_id,
+            key_name: r.key_name,
             model_name: r.model_name,
             provider_id: r.provider_id,
             channel_id: r.channel_id,
@@ -1301,7 +1303,7 @@ impl crate::Storage for PostgresStorage {
     async fn query_usage(&self, filter: &UsageFilter) -> Result<Vec<UsageRecord>, DbErr> {
         // Build query dynamically based on filter - for now, just fetch all
         let rows: Vec<PgUsageRow> = sqlx::query_as(
-            "SELECT id, request_id, key_id, model_name, provider_id, channel_id, protocol, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost, pricing_policy, weighted_tokens, user_id, created_at
+            "SELECT id, request_id, key_id, (SELECT name FROM api_keys WHERE id = usage_records.key_id) AS key_name, model_name, provider_id, channel_id, protocol, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost, pricing_policy, weighted_tokens, user_id, created_at
              FROM usage_records ORDER BY created_at DESC",
         )
         .fetch_all(&self.pool)
@@ -1361,7 +1363,7 @@ impl crate::Storage for PostgresStorage {
 
         let offset = (page - 1) * page_size;
         let data_sql = format!(
-            "SELECT id, request_id, key_id, model_name, provider_id, channel_id, protocol, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost, pricing_policy, weighted_tokens, user_id, created_at \
+            "SELECT id, request_id, key_id, (SELECT name FROM api_keys WHERE id = usage_records.key_id) AS key_name, model_name, provider_id, channel_id, protocol, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost, pricing_policy, weighted_tokens, user_id, created_at \
              FROM usage_records{} ORDER BY created_at DESC LIMIT ${} OFFSET ${}",
             where_clause,
             param_idx,
@@ -1519,7 +1521,7 @@ impl crate::Storage for PostgresStorage {
 
     async fn get_usage_by_request_id(&self, request_id: &str) -> Result<Option<UsageRecord>, Box<dyn std::error::Error + Send + Sync>> {
         let row: Option<PgUsageRow> = sqlx::query_as(
-            "SELECT id, request_id, key_id, model_name, provider_id, channel_id, protocol, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost, pricing_policy, weighted_tokens, user_id, created_at
+            "SELECT id, request_id, key_id, (SELECT name FROM api_keys WHERE id = usage_records.key_id) AS key_name, model_name, provider_id, channel_id, protocol, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost, pricing_policy, weighted_tokens, user_id, created_at
              FROM usage_records WHERE request_id = $1",
         )
         .bind(request_id)
