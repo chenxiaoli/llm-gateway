@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.9.4] - 2026-12-07
 
 ### Added
 - The admin logs list shows the API key's name instead of a truncated id, so an operator can tell which key made a request without looking the id up. The name is resolved by joining `api_keys` in the logs query — the same way the channel name already is. When the key has been deleted since the request, the id prefix is shown as before.
