@@ -17,6 +17,9 @@ pub struct UsageRecordResponse {
     pub id: String,
     pub request_id: Option<String>,
     pub key_id: String,
+    /// The name of the API key that made the request. None when the key has
+    /// been deleted since.
+    pub key_name: Option<String>,
     pub model_name: String,
     pub provider_id: String,
     pub channel_id: Option<String>,
@@ -38,6 +41,7 @@ impl From<UsageRecord> for UsageRecordResponse {
             id: r.id,
             request_id: r.request_id,
             key_id: r.key_id,
+            key_name: r.key_name,
             model_name: r.model_name,
             provider_id: r.provider_id,
             channel_id: r.channel_id,
