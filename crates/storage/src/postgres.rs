@@ -251,6 +251,7 @@ struct PgAuditSummaryRow {
     id: String,
     request_id: Option<String>,
     key_id: String,
+    key_name: Option<String>,
     model_name: String,
     provider_id: String,
     channel_id: Option<String>,
@@ -279,6 +280,7 @@ impl From<PgAuditSummaryRow> for AuditLogSummary {
             id: r.id,
             request_id: r.request_id,
             key_id: r.key_id,
+            key_name: r.key_name,
             model_name: r.model_name,
             provider_id: r.provider_id,
             channel_id: r.channel_id,
@@ -308,6 +310,7 @@ struct PgAuditRow {
     id: String,
     request_id: Option<String>,
     key_id: String,
+    key_name: Option<String>,
     model_name: String,
     provider_id: String,
     channel_id: Option<String>,
@@ -338,6 +341,7 @@ impl From<PgAuditRow> for AuditLog {
             id: r.id,
             request_id: r.request_id,
             key_id: r.key_id,
+            key_name: r.key_name,
             model_name: r.model_name,
             provider_id: r.provider_id,
             channel_id: r.channel_id,
@@ -1715,10 +1719,10 @@ impl crate::Storage for PostgresStorage {
 
         let offset = (page - 1) * page_size;
         let data_sql = format!(
-            "SELECT a.id, a.request_id, a.key_id, a.model_name, a.provider_id, a.channel_id, c.name AS channel_name, a.protocol, a.stream,
+            "SELECT a.id, a.request_id, a.key_id, k.name AS key_name, a.model_name, a.provider_id, a.channel_id, c.name AS channel_name, a.protocol, a.stream,
              a.status_code, a.latency_ms, a.input_tokens, a.output_tokens, a.created_at, a.original_model, a.upstream_model, a.model_override_reason,
              a.request_path, a.upstream_url, a.request_headers, a.response_headers, a.user_id, a.routes
-             FROM audit_logs a LEFT JOIN channels c ON a.channel_id = c.id{} ORDER BY a.created_at DESC LIMIT ${} OFFSET ${}",
+             FROM audit_logs a LEFT JOIN channels c ON a.channel_id = c.id LEFT JOIN api_keys k ON a.key_id = k.id{} ORDER BY a.created_at DESC LIMIT ${} OFFSET ${}",
             where_clause,
             param_idx,
             param_idx + 1
@@ -1744,10 +1748,10 @@ impl crate::Storage for PostgresStorage {
 
     async fn get_log(&self, id: &str) -> Result<Option<AuditLog>, Box<dyn std::error::Error + Send + Sync>> {
         let row: Option<PgAuditRow> = sqlx::query_as(
-            "SELECT a.id, a.request_id, a.key_id, a.model_name, a.provider_id, a.channel_id, c.name AS channel_name, a.protocol, a.stream, a.request_body, a.response_body,
+            "SELECT a.id, a.request_id, a.key_id, k.name AS key_name, a.model_name, a.provider_id, a.channel_id, c.name AS channel_name, a.protocol, a.stream, a.request_body, a.response_body,
              a.status_code, a.latency_ms, a.input_tokens, a.output_tokens, a.created_at, a.original_model, a.upstream_model, a.model_override_reason,
              a.request_path, a.upstream_url, a.request_headers, a.response_headers, a.user_id, a.routes
-             FROM audit_logs a LEFT JOIN channels c ON a.channel_id = c.id WHERE a.id = $1",
+             FROM audit_logs a LEFT JOIN channels c ON a.channel_id = c.id LEFT JOIN api_keys k ON a.key_id = k.id WHERE a.id = $1",
         )
         .bind(id)
         .fetch_optional(&self.pool)
@@ -1757,10 +1761,10 @@ impl crate::Storage for PostgresStorage {
 
     async fn get_audit_by_request_id(&self, request_id: &str) -> Result<Option<AuditLog>, Box<dyn std::error::Error + Send + Sync>> {
         let row: Option<PgAuditRow> = sqlx::query_as(
-            "SELECT a.id, a.request_id, a.key_id, a.model_name, a.provider_id, a.channel_id, c.name AS channel_name, a.protocol, a.stream, a.request_body, a.response_body,
+            "SELECT a.id, a.request_id, a.key_id, k.name AS key_name, a.model_name, a.provider_id, a.channel_id, c.name AS channel_name, a.protocol, a.stream, a.request_body, a.response_body,
              a.status_code, a.latency_ms, a.input_tokens, a.output_tokens, a.created_at, a.original_model, a.upstream_model, a.model_override_reason,
              a.request_path, a.upstream_url, a.request_headers, a.response_headers, a.user_id, a.routes
-             FROM audit_logs a LEFT JOIN channels c ON a.channel_id = c.id WHERE a.request_id = $1",
+             FROM audit_logs a LEFT JOIN channels c ON a.channel_id = c.id LEFT JOIN api_keys k ON a.key_id = k.id WHERE a.request_id = $1",
         )
         .bind(request_id)
         .fetch_optional(&self.pool)
@@ -2913,6 +2917,7 @@ mod tests {
             id: format!("test-routes-{}", uuid::Uuid::new_v4()),
             request_id: Some(format!("test-req-{}", uuid::Uuid::new_v4())),
             key_id: key_id.to_string(),
+            key_name: None,
             user_id: None,
             model_name: "minimax-3".to_string(),
             provider_id: "test-prov".to_string(),

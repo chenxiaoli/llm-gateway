@@ -101,6 +101,7 @@ impl AuditLogger {
             id: uuid::Uuid::new_v4().to_string(),
             request_id: request_id.map(String::from),
             key_id: key_id.to_string(),
+            key_name: None,
             user_id: user_id.map(String::from),
             model_name: model_name.to_string(),
             provider_id: provider_id.to_string(),

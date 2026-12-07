@@ -259,7 +259,12 @@ export default function Logs() {
                         {log.channel_name ?? '-'}
                       </td>
                       <td className="mono text-[13px] text-base-content/55">
-                        <span className="px-1.5 py-0.5 rounded bg-base-200/80 text-base-content/70 font-medium">{log.key_id.slice(0, 8)}…</span>
+                        <span
+                          className="px-1.5 py-0.5 rounded bg-base-200/80 text-base-content/70 font-medium"
+                          title={log.key_id}
+                        >
+                          {log.key_name ?? `${log.key_id.slice(0, 8)}…`}
+                        </span>
                       </td>
                       <td>
                         <Badge variant={protocolBadgeVariant(log.protocol)}>
@@ -441,7 +446,10 @@ export default function Logs() {
                 </div>
                 <div className="rounded-lg bg-base-200/60 p-3">
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-base-content/40 mb-1">{t('logs.detail.apiKey')}</div>
-                  <div className="mono text-[13px] text-base-content/70">{selectedLog.key_id}</div>
+                  <div className="mono text-[13px] text-base-content/70">{selectedLog.key_name ?? selectedLog.key_id}</div>
+                  {selectedLog.key_name && (
+                    <div className="mono text-[11px] text-base-content/45 mt-0.5">{selectedLog.key_id}</div>
+                  )}
                 </div>
               </div>
             </div>

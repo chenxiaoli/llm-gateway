@@ -183,3 +183,49 @@ async fn test_admin_logs_with_date_only_since_excludes_logs_before(pool: PgPool)
     assert_eq!(body["total"], 1, "since=2026-07-13 should exclude logs from before that day");
     assert_eq!(body["items"][0]["id"], "log-on-day");
 }
+
+/// The logs list carries the API key's name, so an operator can tell which key
+/// made a request without looking up an id.
+#[sqlx::test(migrator = "llm_gateway_storage::MIGRATOR")]
+async fn test_admin_logs_include_the_api_key_name(pool: PgPool) {
+    let app = build_app(common::make_state(pool.clone()));
+    let admin = common::make_admin_token();
+
+    seed_audit_log(
+        &pool,
+        "log-key-name",
+        "2026-07-12T00:00:00Z".parse::<DateTime<Utc>>().unwrap(),
+    )
+    .await;
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/v1/admin/logs?page=1&page_size=20")
+                .header("authorization", bearer_token(&admin.token))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    let status = resp.status();
+    let body_bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body_str = String::from_utf8_lossy(&body_bytes);
+    assert_eq!(status, StatusCode::OK, "body was: {body_str}");
+
+    let body: Value = serde_json::from_str(&body_str).unwrap();
+    let item = body["items"]
+        .as_array()
+        .and_then(|items| {
+            items
+                .iter()
+                .find(|i| i["id"] == "log-key-name")
+        })
+        .unwrap_or_else(|| panic!("log-key-name missing from: {body_str}"));
+
+    // The seeded api key is named 'k'.
+    assert_eq!(item["key_name"], Value::String("k".to_string()));
+    assert_eq!(item["key_id"], Value::String("key-1".to_string()));
+}

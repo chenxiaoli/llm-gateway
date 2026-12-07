@@ -68,4 +68,41 @@ describe('Logs page', () => {
       expect(screen.getByText('Internal Server Error')).toBeInTheDocument();
     });
   });
+
+  it('shows the api key name in the list', async () => {
+    server.use(
+      http.get('*/api/v1/admin/logs', () =>
+        HttpResponse.json({
+          ...mockLogsResponse,
+          items: [{ ...mockLogsResponse.items[0], key_name: 'Production Claude Code' }],
+        }),
+      ),
+      http.get('*/api/v1/admin/channels', () => HttpResponse.json([])),
+    );
+
+    renderWithProviders(<Logs />, { route: '/admin/logs' });
+
+    await waitFor(() => {
+      expect(screen.getByText('Production Claude Code')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('k1…')).not.toBeInTheDocument();
+  });
+
+  it('falls back to the key id when the key has been deleted', async () => {
+    server.use(
+      http.get('*/api/v1/admin/logs', () =>
+        HttpResponse.json({
+          ...mockLogsResponse,
+          items: [{ ...mockLogsResponse.items[0], key_name: null }],
+        }),
+      ),
+      http.get('*/api/v1/admin/channels', () => HttpResponse.json([])),
+    );
+
+    renderWithProviders(<Logs />, { route: '/admin/logs' });
+
+    await waitFor(() => {
+      expect(screen.getByText('k1…')).toBeInTheDocument();
+    });
+  });
 });
