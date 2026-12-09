@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.6] - 2026-12-09
+
+### Added
+- `[nats] credentials_file` — authenticate the NATS connection with a credentials file (JWT + NKey seed) instead of a token. The v2 line has had this since v2.0.0; the 1.x line only supported `url` + `token`, so it could not connect to a NATS server that issues JWT credentials. When set, the credentials file takes precedence over `token`. `*.creds` and `nats.creds` are gitignored.
+
 ## [1.9.5] - 2026-12-07
 
 ### Added
