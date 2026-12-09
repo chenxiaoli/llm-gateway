@@ -33,3 +33,7 @@ Thumbs.db
 *.temp
 web/tsconfig.tsbuildinfo
 web/config.toml
+
+# NATS credentials (JWT + NKey seed — never commit)
+*.creds
+nats.creds
