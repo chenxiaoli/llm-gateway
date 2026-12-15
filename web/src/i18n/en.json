@@ -37,6 +37,7 @@
     "modelFallbacks": "Model Fallbacks",
     "models": "Models",
     "usage": "Usage",
+    "adminUsage": "All Usage",
     "channels": "Channels",
     "providers": "Providers",
     "pricingPolicies": "Pricing Policies",
@@ -623,6 +624,8 @@
       "requestId": "Request ID",
       "time": "Time",
       "key": "Key",
+      "user": "User",
+      "channel": "Channel",
       "model": "Model",
       "protocol": "Protocol",
       "input": "Input",
@@ -637,6 +640,23 @@
       "previous": "Previous",
       "next": "Next"
     }
+  },
+  "adminUsage": {
+    "title": "All Usage",
+    "description": "All usage across the deployment",
+    "records": "records",
+    "filters": "Filters",
+    "clear": "Clear",
+    "from": "From",
+    "to": "To",
+    "apiKey": "API Key",
+    "allApiKeys": "All API Keys",
+    "user": "User",
+    "allUsers": "All Users",
+    "channel": "Channel",
+    "allChannels": "All Channels",
+    "model": "Model",
+    "allModels": "All Models"
   },
   "logs": {
     "title": "Audit Logs",
@@ -1176,6 +1196,7 @@
     "nav.models": "Model Management",
     "nav.pricingPolicies": "Pricing Policies",
     "nav.rateLimits": "Rate Limits",
+    "nav.adminUsage": "All Usage",
     "notFound": "Document not found",
     "goHome": "Go to Home"
   },

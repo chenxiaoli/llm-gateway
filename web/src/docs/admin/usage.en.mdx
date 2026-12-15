@@ -1,0 +1,25 @@
+# All Usage
+
+## View Usage
+
+Go to the **Usage** page in the admin sidebar to see every usage record in the deployment. Unlike the console's usage page, this one is not scoped to a single user.
+
+## Filters
+
+- **From / To**: the start and the end of the period; leave both empty for all time
+- **API Key**: keep only the records of one key; type the key's id, or the key's name if it is one of the listed keys
+- **User**: keep only the records of one user; type the user's id, or the user's name if it is one of the listed users
+- **Channel**: keep only the records served by one upstream channel
+- **Model**: keep only the records of one model
+
+The API Key and User filters suggest the names of the listed keys and users, and a typed name is resolved to that key's or user's id. Only the first page of keys and users is listed, so a name outside that page is not resolved — type the id instead.
+
+Click **Clear** to drop every filter and start again.
+
+## Data Fields
+
+- **Key**: the API key the request was made with
+- **User**: the user the request belongs to
+- **Channel**: the upstream channel that served the request
+- **Model**: the model that answered
+- **Cost**: the billed cost of the request

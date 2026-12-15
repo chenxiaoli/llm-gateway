@@ -1317,6 +1317,7 @@ impl crate::Storage for PostgresStorage {
         let mut bind_user: Option<String> = None;
         let mut bind_key: Option<String> = None;
         let mut bind_model: Option<String> = None;
+        let mut bind_channel: Option<String> = None;
         let mut bind_since: Option<chrono::DateTime<chrono::Utc>> = None;
         let mut bind_until: Option<chrono::DateTime<chrono::Utc>> = None;
 
@@ -1333,6 +1334,11 @@ impl crate::Storage for PostgresStorage {
         if let Some(ref model_name) = filter.model_name {
             conditions.push(format!("model_name = ${}", param_idx));
             bind_model = Some(model_name.clone());
+            param_idx += 1;
+        }
+        if let Some(ref channel_id) = filter.channel_id {
+            conditions.push(format!("channel_id = ${}", param_idx));
+            bind_channel = Some(channel_id.clone());
             param_idx += 1;
         }
         if let Some(since) = filter.since {
@@ -1357,6 +1363,7 @@ impl crate::Storage for PostgresStorage {
         if let Some(ref v) = bind_user { count_query = count_query.bind(v); }
         if let Some(ref v) = bind_key { count_query = count_query.bind(v); }
         if let Some(ref v) = bind_model { count_query = count_query.bind(v); }
+        if let Some(ref v) = bind_channel { count_query = count_query.bind(v); }
         if let Some(ref v) = bind_since { count_query = count_query.bind(*v); }
         if let Some(ref v) = bind_until { count_query = count_query.bind(*v); }
         let total = count_query.fetch_one(&self.pool).await?.0;
@@ -1373,6 +1380,7 @@ impl crate::Storage for PostgresStorage {
         if let Some(v) = bind_user { data_query = data_query.bind(v); }
         if let Some(v) = bind_key { data_query = data_query.bind(v); }
         if let Some(v) = bind_model { data_query = data_query.bind(v); }
+        if let Some(v) = bind_channel { data_query = data_query.bind(v); }
         if let Some(v) = bind_since { data_query = data_query.bind(v); }
         if let Some(v) = bind_until { data_query = data_query.bind(v); }
         data_query = data_query.bind(page_size).bind(offset);
@@ -1392,6 +1400,7 @@ impl crate::Storage for PostgresStorage {
         let mut bind_user: Option<String> = None;
         let mut bind_key: Option<String> = None;
         let mut bind_model: Option<String> = None;
+        let mut bind_channel: Option<String> = None;
         let mut bind_since: Option<chrono::DateTime<chrono::Utc>> = None;
         let mut bind_until: Option<chrono::DateTime<chrono::Utc>> = None;
 
@@ -1408,6 +1417,11 @@ impl crate::Storage for PostgresStorage {
         if let Some(ref model_name) = filter.model_name {
             conditions.push(format!("model_name = ${}", param_idx));
             bind_model = Some(model_name.clone());
+            param_idx += 1;
+        }
+        if let Some(ref channel_id) = filter.channel_id {
+            conditions.push(format!("channel_id = ${}", param_idx));
+            bind_channel = Some(channel_id.clone());
             param_idx += 1;
         }
         if let Some(since) = filter.since {
@@ -1446,6 +1460,7 @@ impl crate::Storage for PostgresStorage {
         if let Some(v) = bind_user { query = query.bind(v); }
         if let Some(v) = bind_key { query = query.bind(v); }
         if let Some(v) = bind_model { query = query.bind(v); }
+        if let Some(v) = bind_channel { query = query.bind(v); }
         if let Some(v) = bind_since { query = query.bind(v); }
         if let Some(v) = bind_until { query = query.bind(v); }
 
@@ -1473,6 +1488,11 @@ impl crate::Storage for PostgresStorage {
         if let Some(ref model_name) = filter.model_name {
             conditions.push(format!("u.model_name = ${}", param_idx));
             bind_vals.push(model_name.clone());
+            param_idx += 1;
+        }
+        if let Some(ref channel_id) = filter.channel_id {
+            conditions.push(format!("u.channel_id = ${}", param_idx));
+            bind_vals.push(channel_id.clone());
             param_idx += 1;
         }
         if let Some(since) = filter.since {
@@ -1537,6 +1557,7 @@ impl crate::Storage for PostgresStorage {
         if filter.user_id.is_some() { where_clauses.push(format!("user_id = ${}", param_idx)); param_idx += 1; }
         if filter.key_id.is_some() { where_clauses.push(format!("key_id = ${}", param_idx)); param_idx += 1; }
         if filter.model_name.is_some() { where_clauses.push(format!("model_name = ${}", param_idx)); param_idx += 1; }
+        if filter.channel_id.is_some() { where_clauses.push(format!("channel_id = ${}", param_idx)); param_idx += 1; }
         if filter.since.is_some() { where_clauses.push(format!("created_at >= ${}", param_idx)); param_idx += 1; }
         if filter.until.is_some() { where_clauses.push(format!("created_at < ${}", param_idx)); param_idx += 1; }
 
@@ -1563,6 +1584,7 @@ impl crate::Storage for PostgresStorage {
         if let Some(ref v) = filter.user_id { query = query.bind(v); }
         if let Some(ref v) = filter.key_id { query = query.bind(v); }
         if let Some(ref v) = filter.model_name { query = query.bind(v); }
+        if let Some(ref v) = filter.channel_id { query = query.bind(v); }
         if let Some(v) = filter.since { query = query.bind(v); }
         if let Some(v) = filter.until { query = query.bind(v); }
 

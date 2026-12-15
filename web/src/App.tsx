@@ -28,6 +28,7 @@ import Groups from './pages/Groups';
 import AccountBalance from './pages/AccountBalance';
 import Settings from './pages/Settings';
 import Usage from './pages/Usage';
+import AdminUsage from './pages/AdminUsage';
 import Logs from './pages/Logs';
 import AdminDashboard from './pages/AdminDashboard';
 import DocsLayout from './pages/DocsLayout';
@@ -103,6 +104,7 @@ function App() {
             <Route path="users/:userId/balance" element={<AccountBalance />} />
             <Route path="settings" element={<Settings />} />
             <Route path="logs" element={<Logs />} />
+            <Route path="usage" element={<AdminUsage />} />
           </Route>
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />

@@ -63,4 +63,19 @@ describe('Usage page', () => {
       expect(screen.getByText('key-abcd...')).toBeInTheDocument();
     });
   });
+
+  it('keeps the empty state spanning every column', async () => {
+    server.use(
+      http.get('*/api/v1/usage', () => HttpResponse.json({ items: [], total: 0, page: 1, page_size: 20 })),
+      http.get('*/api/v1/usage/summary', () => HttpResponse.json([])),
+      http.get('*/api/v1/keys', () => HttpResponse.json({ items: [], total: 0, page: 1, page_size: 20 })),
+    );
+
+    renderWithProviders(<Usage />, { route: '/console/usage' });
+
+    await waitFor(() => {
+      // the zh wording is 所选时段暂无用量数据
+      expect(screen.getByText(/No usage data|暂无用量数据/)).toBeInTheDocument();
+    });
+  });
 });

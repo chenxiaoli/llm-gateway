@@ -663,11 +663,14 @@ fn deserialize_until_opt<'de, D: serde::Deserializer<'de>>(
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct UsageFilter {
     pub key_id: Option<String>,
     pub user_id: Option<String>,
     pub model_name: Option<String>,
+    /// Filter by the channel that served the request.
+    #[serde(default)]
+    pub channel_id: Option<String>,
     #[serde(default, deserialize_with = "deserialize_since_opt")]
     pub since: Option<DateTime<Utc>>,
     #[serde(default, deserialize_with = "deserialize_until_opt")]

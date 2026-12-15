@@ -20,6 +20,7 @@ const docsNav = {
     { titleKey: 'docs.nav.models', slug: 'models' },
     { titleKey: 'docs.nav.pricingPolicies', slug: 'pricing-policies' },
     { titleKey: 'docs.nav.rateLimits', slug: 'rate-limits' },
+    { titleKey: 'docs.nav.adminUsage', slug: 'usage' },
   ],
 };
 
