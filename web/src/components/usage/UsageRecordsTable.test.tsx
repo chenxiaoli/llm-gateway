@@ -44,7 +44,7 @@ describe('UsageRecordsTable', () => {
     renderTable();
 
     expect(screen.getAllByRole('columnheader')).toHaveLength(10);
-    expect(screen.queryByText('Username')).not.toBeInTheDocument();
+    expect(screen.queryByText('User')).not.toBeInTheDocument();
     expect(screen.queryByText('Channel')).not.toBeInTheDocument();
   });
 
@@ -55,7 +55,7 @@ describe('UsageRecordsTable', () => {
     });
 
     expect(screen.getAllByRole('columnheader')).toHaveLength(12);
-    expect(screen.getByText('Username')).toBeInTheDocument();
+    expect(screen.getByText('User')).toBeInTheDocument();
     expect(screen.getByText('Channel')).toBeInTheDocument();
     expect(screen.getByText('alice')).toBeInTheDocument();
     expect(screen.getByText('primary')).toBeInTheDocument();
@@ -94,7 +94,7 @@ describe('UsageRecordsTable', () => {
       'Request ID',
       'Time',
       'Key',
-      'Username',
+      'User',
       'Channel',
       'Model',
       'Protocol',

@@ -43,14 +43,15 @@ export function UsageRecordsTable({
   const hasChannelColumn = channelNames !== undefined;
 
   // The owner columns sit between the Key and the Model column, and the
-  // empty row spans however many columns are rendered. Their headers reuse
-  // the existing user and channel column labels — no new i18n keys.
+  // empty row spans however many columns are rendered. Their headers have
+  // their own keys — the table is shared with the user's usage page, which
+  // never renders them.
   const headers: { key: string; label: string; right?: boolean }[] = [
     { key: 'requestId', label: t('usage.table.requestId') },
     { key: 'time', label: t('usage.table.time') },
     { key: 'key', label: t('usage.table.key') },
-    ...(hasUserColumn ? [{ key: 'user', label: t('users.table.username') }] : []),
-    ...(hasChannelColumn ? [{ key: 'channel', label: t('logs.table.channel') }] : []),
+    ...(hasUserColumn ? [{ key: 'user', label: t('usage.table.user') }] : []),
+    ...(hasChannelColumn ? [{ key: 'channel', label: t('usage.table.channel') }] : []),
     { key: 'model', label: t('usage.table.model') },
     { key: 'protocol', label: t('usage.table.protocol') },
     { key: 'input', label: t('usage.table.input'), right: true },

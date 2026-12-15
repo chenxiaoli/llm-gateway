@@ -11,6 +11,8 @@ import BalanceZh from '../docs/user/balance.zh.mdx';
 import BalanceEn from '../docs/user/balance.en.mdx';
 import UsageZh from '../docs/user/usage.zh.mdx';
 import UsageEn from '../docs/user/usage.en.mdx';
+import AdminUsageZh from '../docs/admin/usage.zh.mdx';
+import AdminUsageEn from '../docs/admin/usage.en.mdx';
 import ChannelsZh from '../docs/admin/channels.zh.mdx';
 import ChannelsEn from '../docs/admin/channels.en.mdx';
 import ProvidersZh from '../docs/admin/providers.zh.mdx';
@@ -25,20 +27,26 @@ import RateLimitsEn from '../docs/admin/rate-limits.en.mdx';
 const VALID_LANGS = ['zh', 'en'] as const;
 type Lang = (typeof VALID_LANGS)[number];
 
-const components: Record<string, Record<Lang, React.ComponentType<any>>> = {
-  'getting-started': { zh: GettingStartedZh, en: GettingStartedEn },
-  'api-keys': { zh: ApiKeysZh, en: ApiKeysEn },
-  'balance': { zh: BalanceZh, en: BalanceEn },
-  'usage': { zh: UsageZh, en: UsageEn },
-  'channels': { zh: ChannelsZh, en: ChannelsEn },
-  'providers': { zh: ProvidersZh, en: ProvidersEn },
-  'models': { zh: ModelsZh, en: ModelsEn },
-  'pricing-policies': { zh: PricingPoliciesZh, en: PricingPoliciesEn },
-  'rate-limits': { zh: RateLimitsZh, en: RateLimitsEn },
+/** section → slug → language → the document. A slug may repeat across sections. */
+const components: Record<string, Record<string, Record<Lang, React.ComponentType<any>>>> = {
+  user: {
+    'getting-started': { zh: GettingStartedZh, en: GettingStartedEn },
+    'api-keys': { zh: ApiKeysZh, en: ApiKeysEn },
+    balance: { zh: BalanceZh, en: BalanceEn },
+    usage: { zh: UsageZh, en: UsageEn },
+  },
+  admin: {
+    channels: { zh: ChannelsZh, en: ChannelsEn },
+    providers: { zh: ProvidersZh, en: ProvidersEn },
+    models: { zh: ModelsZh, en: ModelsEn },
+    'pricing-policies': { zh: PricingPoliciesZh, en: PricingPoliciesEn },
+    'rate-limits': { zh: RateLimitsZh, en: RateLimitsEn },
+    usage: { zh: AdminUsageZh, en: AdminUsageEn },
+  },
 };
 
 export default function DocsPage() {
-  const { lang, slug } = useParams<{ lang?: string; slug?: string }>();
+  const { lang, section, slug } = useParams<{ lang?: string; section?: string; slug?: string }>();
   const navigate = useNavigate();
   const { t } = useTranslation();
 
@@ -49,7 +57,7 @@ export default function DocsPage() {
     return null;
   }
 
-  const Component = components[slug]?.[validLang];
+  const Component = components[section ?? '']?.[slug]?.[validLang];
 
   if (!Component) {
     return (

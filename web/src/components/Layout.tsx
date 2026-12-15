@@ -69,6 +69,7 @@ export default function AppLayout() {
     { key: '/admin/groups', icon: UsersRound, label: t('groups.title') },
     { key: '/admin/settings', icon: Settings, label: t('sidebar.settings') },
     { key: '/admin/logs', icon: FileText, label: t('sidebar.logs') },
+    { key: '/admin/usage', icon: BarChart3, label: t('sidebar.usage') },
   ];
 
   // Map paths to display names for breadcrumbs

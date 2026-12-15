@@ -623,6 +623,8 @@
       "requestId": "Request ID",
       "time": "Time",
       "key": "Key",
+      "user": "User",
+      "channel": "Channel",
       "model": "Model",
       "protocol": "Protocol",
       "input": "Input",
@@ -639,7 +641,7 @@
     }
   },
   "adminUsage": {
-    "title": "Usage",
+    "title": "All Usage",
     "description": "All usage across the deployment",
     "records": "records",
     "filters": "Filters",
@@ -1193,6 +1195,7 @@
     "nav.models": "Model Management",
     "nav.pricingPolicies": "Pricing Policies",
     "nav.rateLimits": "Rate Limits",
+    "nav.adminUsage": "All Usage",
     "notFound": "Document not found",
     "goHome": "Go to Home"
   },

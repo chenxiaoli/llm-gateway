@@ -151,9 +151,9 @@ describe('AdminUsage page', () => {
     await screen.findByRole('option', { name: 'primary' });
     await screen.findByRole('option', { name: 'glm-5.2' });
 
-    await user.selectOptions(screen.getByLabelText(/Channel|通道/), 'ch-1');
+    await user.selectOptions(screen.getByLabelText(/Channel|渠道/), 'ch-1');
     await user.selectOptions(screen.getByLabelText(/Model|模型/), 'glm-5.2');
-    fireEvent.change(screen.getByLabelText(/API Key|API 密钥/), { target: { value: 'key-abcdef12' } });
+    fireEvent.change(screen.getByLabelText(/API Key|密钥/), { target: { value: 'key-abcdef12' } });
     fireEvent.change(screen.getByLabelText(/User|用户/), { target: { value: 'user-1' } });
     fireEvent.change(screen.getByLabelText(/From|开始/), { target: { value: '2026-07-01' } });
     fireEvent.change(screen.getByLabelText(/To|结束/), { target: { value: '2026-07-31' } });
@@ -182,7 +182,7 @@ describe('AdminUsage page', () => {
 
     // the key and user lists are paginated — an id past the first page still
     // reaches the API
-    fireEvent.change(screen.getByLabelText(/API Key|API 密钥/), { target: { value: 'key-later' } });
+    fireEvent.change(screen.getByLabelText(/API Key|密钥/), { target: { value: 'key-later' } });
     fireEvent.change(screen.getByLabelText(/User|用户/), { target: { value: 'user-later' } });
 
     await waitFor(() => {
@@ -203,7 +203,7 @@ describe('AdminUsage page', () => {
     // the key list has to be loaded before a name can be resolved
     await waitForDatalistOption('admin-usage-key-options', 'Production Claude Code');
 
-    fireEvent.change(screen.getByLabelText(/API Key|API 密钥/), {
+    fireEvent.change(screen.getByLabelText(/API Key|密钥/), {
       target: { value: 'Production Claude Code' },
     });
 
@@ -213,7 +213,7 @@ describe('AdminUsage page', () => {
     });
 
     // the input keeps showing what the admin typed
-    expect(screen.getByLabelText(/API Key|API 密钥/)).toHaveValue('Production Claude Code');
+    expect(screen.getByLabelText(/API Key|密钥/)).toHaveValue('Production Claude Code');
   });
 
   it('resolves a typed user name to the user id', async () => {
