@@ -55,21 +55,38 @@ records table. The presentational parts move into `web/src/components/usage/`
 and both pages assemble them; the pages keep their own filter bar (the user's
 has date + key, the admin's has date + key + user + channel + model).
 
-The user's page has no test today, so the extraction is covered by a new
-`web/src/pages/Usage.test.tsx` before the pieces move.
+The shared components keep using the existing `usage.*` translation keys ✓ (no
+namespace prop ✓); the admin page adds `adminUsage.*` only for the strings it
+introduces (title, filters, the two new columns) ✓.
+
+`web/src/pages/Usage.test.tsx` already exists and covers the key name and the
+deleted-key fallback ✓ — it is extended, not created ✓, and it is the
+contract the extraction has to preserve ✓.
 
 ## The design
 
 ### Backend — add the channel filter
 
 - `UsageFilter` gains `channel_id: Option<String>` (`#[serde(default)]`).
-- The storage queries honour it, the same way `key_id` / `user_id` /
-  `model_name` are honoured today: `query_usage`, `query_usage_paginated`
-  (count query and data query), `query_usage_summary`,
-  `query_channel_usage_summary`, `query_daily_usage`.
-- The web `UsageFilter` type and `web/src/api/usage.ts` gain `channel_id`.
+- The queries that already honour `key_id` / `user_id` / `model_name` honour
+  `channel_id` the same way: `query_usage_paginated` (count query and data
+  query), `query_usage_summary`, `query_channel_usage_summary`,
+  `query_daily_usage`.
+  - `query_usage` (the unpaginated one) honours **no** filter today and has no
+    production caller ✗ — it is left as it is, out of scope ✓.
+- A migration adds `usage_records(channel_id, created_at)` — the usage table
+  has an index per filter column (`key_id`, `model_name`, `user_id`) ✓ and
+  `channel_id` had none ✗.
+- The web `UsageFilter` type and `web/src/api/usage.ts` gain `channel_id`, and
+  the web `UsageRecord` type declares `user_id` ✓.
 
 Everything else about the usage API stays as it is.
+
+**Scale.** An unfiltered admin query scans the whole `usage_records` table and
+sorts it — the summaries aggregate over everything. That is the price of "all
+usage" ✓ and the reason for the channel index ✓. The admin page does not
+default to a date window (the ask is all usage ✓); a deployment with a large
+history can still narrow by date ✓.
 
 ### Frontend — the page
 
@@ -79,20 +96,29 @@ Everything else about the usage API stays as it is.
   block ✓).
 - **Filter bar** — date range (from / to), key, user, channel, model, and a
   "clear" button, following the Logs page's filter bar (`web/src/pages/Logs.tsx:107`).
-  - channel ← `listAllChannels()` (complete ✓)
-  - model ← `listAllModels()` (complete ✓)
-  - key ← `listKeys(1, 200)` — the keys endpoint is paginated, so the list is
-    the first page; the admin sees the key **name** (the list carries it ✓).
-  - user ← `listUsers(1, 200)` — same pagination note.
-  - The filter values sent to the API are the ids; the labels are the names ✓.
+  - channel ← a **select** over `listAllChannels()` (complete ✓)
+  - model ← a **select** over `listAllModels()` (complete ✓)
+  - key ← a **text input with a datalist** of the loaded key names
+    (`listKeys(1, 100)`). The keys endpoint is paginated and the server clamps
+    `page_size` to 100, so a select would silently hide every key past the
+    first hundred; a datalist suggests the names but still accepts any id ✓.
+  - user ← the same shape, over `listUsers(1, 100)`.
+  - The values sent to the API are the ids; the labels are the names ✓.
 - **Metric cards** — cost, requests, input / output / cache tokens (the user's
   page computes these from the summary endpoint ✓ — the same numbers, over all
   usage ✓).
 - **By-model chart** — the same chart as the user's page, over the filtered
   set ✓.
 - **Records table** — the user's page's columns (time, key, model, protocol,
-  tokens, cost) ✓, with the key column showing the key **name** ✓ — the API
-  already returns `key_name` (added in v1.9.4/v1.9.5 ✓).
+  tokens, cost) ✓, with the key column showing the key **name** ✓ (the API
+  already returns `key_name` ✓), plus:
+  - a **user** column — the username when the users list knows it, else the
+    raw `user_id` (the API returns it ✓; the web type does not declare it yet
+    ✗ → it gets declared ✓). Keys created without an owner have no user ✓ and
+    show as "—".
+  - a **channel** column — the channel name from `listAllChannels()` ✓, else
+    the raw `channel_id`. Usage records carry the id ✓; the name is resolved
+    client-side from the list the page already loads ✓ (no extra join ✓).
 - **Pagination** ✓.
 
 Route: `<Route path="usage" element={<AdminUsage />} />` inside the existing
@@ -146,8 +172,13 @@ because its filters and its wording differ from the user's page ✓.
    `web/src/components/usage/`; the user's page keeps its own filter bar.
 3. **The admin page** — `web/src/pages/AdminUsage.tsx` with the five filters.
 4. **Wiring** — the route, the menu entry, the i18n keys (en + zh).
-5. **Tests**
-   - storage / API: a usage row filtered by `channel_id` returns only that
-     channel's rows (Postgres-backed).
-   - web: the admin page renders the filtered rows, and each filter is passed
-     to the API; the user's page still scopes to its own user.
+5. **Docs** — a short page under `web/src/docs/admin/` (the admin features
+   are documented there ✓), registered like the others ✓, and a `CHANGELOG.md`
+   entry at release time ✓.
+6. **Tests**
+   - storage / API: `query_usage_paginated` filtered by `channel_id` returns
+     only that channel's rows (Postgres-backed).
+   - web: `Usage.test.tsx` keeps covering the key name and the deleted-key
+     fallback through the extraction ✓; a new `AdminUsage.test.tsx` covers the
+     admin page — the rows render, each filter reaches the API, and no
+     `user_id` is sent unless the admin picked one ✓.
