@@ -638,6 +638,23 @@
       "next": "下一页"
     }
   },
+  "adminUsage": {
+    "title": "用量",
+    "description": "全部用量记录",
+    "records": "条记录",
+    "filters": "筛选",
+    "clear": "清除",
+    "from": "开始",
+    "to": "结束",
+    "apiKey": "API 密钥",
+    "allApiKeys": "所有 API 密钥",
+    "user": "用户",
+    "allUsers": "所有用户",
+    "channel": "通道",
+    "allChannels": "所有通道",
+    "model": "模型",
+    "allModels": "所有模型"
+  },
   "logs": {
     "title": "审计日志",
     "description": "包含完整请求/响应体的 API 请求历史",

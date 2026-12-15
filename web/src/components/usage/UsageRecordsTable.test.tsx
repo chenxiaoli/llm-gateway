@@ -1,9 +1,11 @@
 import { describe, it, expect } from 'vitest';
+import type { ComponentProps } from 'react';
 import { renderWithProviders } from '../../test/render';
 import { screen } from '@testing-library/react';
-import { UsageRecordsTable, type UsageRecordWithOwner } from './UsageRecordsTable';
+import { UsageRecordsTable } from './UsageRecordsTable';
+import type { UsageRecord } from '../../types';
 
-const record: UsageRecordWithOwner = {
+const record: UsageRecord = {
   id: 'u-1',
   request_id: 'req-1',
   key_id: 'key-abcdef12',
@@ -23,7 +25,7 @@ const record: UsageRecordWithOwner = {
   created_at: '2026-07-01T00:00:00Z',
 };
 
-function renderTable(props: Partial<React.ComponentProps<typeof UsageRecordsTable>> = {}) {
+function renderTable(props: Partial<ComponentProps<typeof UsageRecordsTable>> = {}) {
   return renderWithProviders(
     <UsageRecordsTable
       items={[record]}

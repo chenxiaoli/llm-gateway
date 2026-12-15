@@ -638,6 +638,23 @@
       "next": "Next"
     }
   },
+  "adminUsage": {
+    "title": "Usage",
+    "description": "All usage across the deployment",
+    "records": "records",
+    "filters": "Filters",
+    "clear": "Clear",
+    "from": "From",
+    "to": "To",
+    "apiKey": "API Key",
+    "allApiKeys": "All API Keys",
+    "user": "User",
+    "allUsers": "All Users",
+    "channel": "Channel",
+    "allChannels": "All Channels",
+    "model": "Model",
+    "allModels": "All Models"
+  },
   "logs": {
     "title": "Audit Logs",
     "description": "API request history with full request/response bodies",

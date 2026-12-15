@@ -113,6 +113,8 @@ export interface UsageRecord {
   model_name: string;
   provider_id: string;
   channel_id: string | null;
+  /** The user the key belongs to; null for keys without an owner. */
+  user_id: string | null;
   protocol: ProtocolName;
   input_tokens: number | null;
   output_tokens: number | null;

@@ -11,14 +11,8 @@ import type { UsageRecord } from '../../types';
 
 const EASE = [0.16, 1, 0.3, 1] as const;
 
-/**
- * A usage record with its owner id. The API returns `user_id` on every record;
- * the shared `UsageRecord` type does not declare it yet.
- */
-export type UsageRecordWithOwner = UsageRecord & { user_id?: string | null };
-
 export interface UsageRecordsTableProps {
-  items: UsageRecordWithOwner[];
+  items: UsageRecord[];
   total: number;
   page: number;
   pageSize: number;
@@ -66,12 +60,12 @@ export function UsageRecordsTable({
     { key: 'cost', label: t('usage.table.cost'), right: true },
   ];
 
-  const ownerLabel = (item: UsageRecordWithOwner): string => {
+  const ownerLabel = (item: UsageRecord): string => {
     if (!item.user_id) return '—';
     return userNames?.[item.user_id] ?? item.user_id;
   };
 
-  const channelLabel = (item: UsageRecordWithOwner): string => {
+  const channelLabel = (item: UsageRecord): string => {
     if (!item.channel_id) return '—';
     return channelNames?.[item.channel_id] ?? item.channel_id;
   };
