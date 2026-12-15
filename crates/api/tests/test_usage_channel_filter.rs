@@ -1,9 +1,21 @@
 //! The usage list can be filtered by the channel that served the request,
 //! so an operator can see what one upstream channel cost them.
 
+mod common;
+
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode};
+use llm_gateway_api::{management, AppState};
 use llm_gateway_storage::postgres::PostgresStorage;
 use llm_gateway_storage::{Storage, UsageFilter};
+use serde_json::Value;
 use sqlx::PgPool;
+use std::sync::Arc;
+use tower::ServiceExt;
+
+fn build_app(state: Arc<AppState>) -> axum::Router {
+    management::management_router().with_state(state)
+}
 
 async fn seed_provider(pool: &PgPool, id: &str) {
     sqlx::query(
@@ -88,6 +100,7 @@ async fn test_usage_filtered_by_channel_returns_only_that_channel(pool: PgPool) 
         .unwrap();
 
     assert_eq!(filtered.total, 1);
+    assert_eq!(filtered.items.len(), 1);
     assert_eq!(filtered.items[0].id, "row-a");
 }
 
@@ -127,4 +140,40 @@ async fn test_usage_channel_filter_composes_with_other_filters(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(mismatched.total, 0);
+}
+
+/// The filter has to survive the whole HTTP path: the query string is
+/// flattened into `UsageFilter` by serde, so a `channel_id` that never
+/// reached the filter would be silently ignored by the API.
+#[sqlx::test(migrator = "llm_gateway_storage::MIGRATOR")]
+async fn test_usage_endpoint_filters_by_channel(pool: PgPool) {
+    seed_usage(&pool).await;
+
+    let app = build_app(common::make_state(pool.clone()));
+    let admin = common::make_admin_token();
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/v1/usage?page=1&page_size=20&channel_id=ch-a")
+                .header("authorization", format!("Bearer {}", admin.token))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    let status = resp.status();
+    let body_bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    let body_str = String::from_utf8_lossy(&body_bytes);
+    assert_eq!(status, StatusCode::OK, "body was: {body_str}");
+
+    let body: Value = serde_json::from_str(&body_str).unwrap();
+    let items = body["items"].as_array().unwrap_or_else(|| {
+        panic!("no items array in response: {body_str}");
+    });
+    assert_eq!(items.len(), 1, "expected only the ch-a row, got: {body_str}");
+    assert_eq!(items[0]["id"], Value::String("row-a".to_string()));
+    assert_eq!(body["total"], 1, "body was: {body_str}");
 }
