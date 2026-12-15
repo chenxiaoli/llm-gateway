@@ -73,4 +73,34 @@ describe('UsageRecordsTable', () => {
     expect(emptyCell).toHaveAttribute('colspan', String(screen.getAllByRole('columnheader').length));
     expect(screen.getAllByRole('columnheader')).toHaveLength(12);
   });
+
+  it('spans the base columns when there are no owner columns', () => {
+    renderTable({ items: [], total: 0 });
+
+    const emptyCell = screen.getByText(/No usage data|暂无用量数据/);
+    expect(emptyCell).toHaveAttribute('colspan', '10');
+    expect(screen.getAllByRole('columnheader')).toHaveLength(10);
+  });
+
+  it('keeps the owner headers between the key and the model', () => {
+    renderTable({
+      userNames: { 'user-1': 'alice' },
+      channelNames: { 'ch-1': 'primary' },
+    });
+
+    expect(screen.getAllByRole('columnheader').map((th) => th.textContent)).toEqual([
+      'Request ID',
+      'Time',
+      'Key',
+      'Username',
+      'Channel',
+      'Model',
+      'Protocol',
+      'Input',
+      'Cache Read',
+      'Cache Created',
+      'Output',
+      'Cost',
+    ]);
+  });
 });
