@@ -1,12 +1,12 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import { renderWithProviders } from '../test/render';
 import { useAuthStore } from '../stores/authStore';
 import Layout from './Layout';
 
-function renderLayout(role: 'admin' | 'user') {
+function renderLayout(role: 'admin' | 'user', route = '/admin/dashboard') {
   useAuthStore.setState({ user: { id: 'u-1', username: 'tester', role } });
-  return renderWithProviders(<Layout />, { route: '/admin/dashboard' });
+  return renderWithProviders(<Layout />, { route });
 }
 
 afterEach(() => {
@@ -20,7 +20,34 @@ describe('Layout admin menu', () => {
     // the admin group is there, and it carries the usage entry next to the
     // console's own usage entry
     expect(screen.getByText('Admin')).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: 'Usage' })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: 'Usage' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'All Usage' })).toHaveLength(1);
+  });
+
+  it('labels the admin usage entry apart from the console one', () => {
+    renderLayout('admin', '/admin/usage');
+
+    // the two entries are told apart by their labels
+    expect(screen.getAllByRole('button', { name: 'Usage' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'All Usage' })).toHaveLength(1);
+
+    // the breadcrumb of the admin route uses the admin label too
+    const breadcrumb = screen
+      .getAllByRole('navigation')
+      .find((nav) => !nav.hasAttribute('aria-label'))!;
+    expect(within(breadcrumb).getByText('All Usage')).toBeInTheDocument();
+  });
+
+  it('keeps the console usage label on the console route', () => {
+    renderLayout('admin', '/console/usage');
+
+    expect(screen.getAllByRole('button', { name: 'Usage' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'All Usage' })).toHaveLength(1);
+
+    const breadcrumb = screen
+      .getAllByRole('navigation')
+      .find((nav) => !nav.hasAttribute('aria-label'))!;
+    expect(within(breadcrumb).getByText('Usage')).toBeInTheDocument();
   });
 
   it('does not offer the admin entries to a normal user', () => {
@@ -29,5 +56,6 @@ describe('Layout admin menu', () => {
     expect(screen.queryByText('Admin')).not.toBeInTheDocument();
     // only the console's usage entry is left
     expect(screen.getAllByRole('button', { name: 'Usage' })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'All Usage' })).not.toBeInTheDocument();
   });
 });

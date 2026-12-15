@@ -4,7 +4,7 @@ import { server } from '../test/server';
 import { http, HttpResponse } from 'msw';
 import { screen, waitFor, within, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import AdminUsage from './AdminUsage';
+import AdminUsage, { resolveId } from './AdminUsage';
 
 const mockUsageItem = {
   id: 'u-1',
@@ -86,7 +86,8 @@ const mockModels = [
 
 /**
  * Mounts every endpoint the page talks to. `seen` collects the query string
- * of each request to /api/v1/usage.
+ * of each request to /api/v1/usage — the usage list, not the usage summary,
+ * which has its own path.
  */
 function mockUsageApi(seen: URLSearchParams[]) {
   server.use(
@@ -247,6 +248,90 @@ describe('AdminUsage page', () => {
       expect(within(table).getByText('Production Claude Code')).toBeInTheDocument();
       expect(within(table).getByText('alice')).toBeInTheDocument();
       expect(within(table).getByText('primary')).toBeInTheDocument();
+    });
+  });
+
+  it('debounces the free-text filters', async () => {
+    const seen: URLSearchParams[] = [];
+    mockUsageApi(seen);
+
+    renderWithProviders(<AdminUsage />, { route: '/admin/usage' });
+
+    await waitFor(() => expect(seen.length).toBeGreaterThan(0));
+    const before = seen.length;
+
+    const keyInput = screen.getByLabelText(/API Key|密钥/);
+    const userInput = screen.getByLabelText(/User|用户/);
+    fireEvent.change(keyInput, { target: { value: 'k' } });
+    fireEvent.change(keyInput, { target: { value: 'ke' } });
+    fireEvent.change(keyInput, { target: { value: 'key-abcdef12' } });
+    fireEvent.change(userInput, { target: { value: 'ali' } });
+    fireEvent.change(userInput, { target: { value: 'alice' } });
+
+    // no request per keystroke — the filters wait for the typing to settle
+    expect(seen.length).toBe(before);
+
+    // ... and then exactly one request carries the final values
+    await waitFor(() => expect(seen.length).toBe(before + 1));
+    expect(seen[seen.length - 1].get('key_id')).toBe('key-abcdef12');
+    expect(seen[seen.length - 1].get('user_id')).toBe('user-1');
+  });
+
+  it('does not resolve an Object.prototype member to an id', async () => {
+    const seen: URLSearchParams[] = [];
+    mockUsageApi(seen);
+
+    renderWithProviders(<AdminUsage />, { route: '/admin/usage' });
+
+    await waitFor(() => expect(seen.length).toBeGreaterThan(0));
+
+    fireEvent.change(screen.getByLabelText(/API Key|密钥/), { target: { value: 'constructor' } });
+    fireEvent.change(screen.getByLabelText(/User|用户/), { target: { value: 'toString' } });
+
+    await waitFor(() => {
+      const matching = seen.filter((params) => params.has('key_id') && params.has('user_id'));
+      expect(matching.length).toBeGreaterThan(0);
+    });
+
+    // the inherited functions are not ids: the text is sent verbatim
+    const last = seen[seen.length - 1];
+    expect(last.get('key_id')).toBe('constructor');
+    expect(last.get('user_id')).toBe('toString');
+  });
+
+  it('resolves only own properties of the name map', () => {
+    const idsByName: Record<string, string> = { 'Production Claude Code': 'key-abcdef12' };
+
+    expect(resolveId('Production Claude Code', idsByName)).toBe('key-abcdef12');
+    // `constructor` and the other inherited members are not names
+    expect(resolveId('constructor', idsByName)).toBe('constructor');
+    expect(resolveId('toString', idsByName)).toBe('toString');
+    expect(typeof resolveId('constructor', idsByName)).not.toBe('function');
+  });
+
+  it('suggests the names in the datalists', async () => {
+    const seen: URLSearchParams[] = [];
+    mockUsageApi(seen);
+
+    renderWithProviders(<AdminUsage />, { route: '/admin/usage' });
+
+    await waitForDatalistOption('admin-usage-key-options', 'Production Claude Code');
+    await waitForDatalistOption('admin-usage-user-options', 'alice');
+
+    // the option carries the name — the id is what the request needs
+    const keyOption = document.querySelector('#admin-usage-key-options option');
+    expect(keyOption?.getAttribute('value')).toBe('Production Claude Code');
+    const userOption = document.querySelector('#admin-usage-user-options option');
+    expect(userOption?.getAttribute('value')).toBe('alice');
+
+    // ... and the suggested name still resolves to the id
+    fireEvent.change(screen.getByLabelText(/API Key|密钥/), {
+      target: { value: 'Production Claude Code' },
+    });
+
+    await waitFor(() => {
+      const matching = seen.filter((params) => params.get('key_id') === 'key-abcdef12');
+      expect(matching.length).toBeGreaterThan(0);
     });
   });
 });

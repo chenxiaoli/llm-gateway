@@ -69,7 +69,7 @@ export default function AppLayout() {
     { key: '/admin/groups', icon: UsersRound, label: t('groups.title') },
     { key: '/admin/settings', icon: Settings, label: t('sidebar.settings') },
     { key: '/admin/logs', icon: FileText, label: t('sidebar.logs') },
-    { key: '/admin/usage', icon: BarChart3, label: t('sidebar.usage') },
+    { key: '/admin/usage', icon: BarChart3, label: t('sidebar.adminUsage') },
   ];
 
   // Map paths to display names for breadcrumbs
@@ -77,7 +77,9 @@ export default function AppLayout() {
     dashboard: t('sidebar.dashboard'),
     keys: t('sidebar.keys'),
     'model-fallbacks': t('sidebar.modelFallbacks'),
-    usage: t('sidebar.usage'),
+    // the admin's usage page covers every user, so it is labelled apart from
+    // the console's own usage entry
+    usage: location.pathname.startsWith('/admin/') ? t('sidebar.adminUsage') : t('sidebar.usage'),
     providers: t('sidebar.providers'),
     channels: t('sidebar.channels'),
     models: t('sidebar.models'),

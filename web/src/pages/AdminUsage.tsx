@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { BarChart3, Filter, RotateCcw, Clock } from 'lucide-react';
 import { motion } from 'framer-motion';
@@ -19,14 +19,39 @@ const EASE = [0.16, 1, 0.3, 1] as const;
 const LIST_PAGE_SIZE = 100;
 
 /**
+ * How long the free-text filters wait for the typing to settle before they are
+ * sent. Each request runs a `COUNT(*)` and a `GROUP BY` over the whole
+ * `usage_records` table, so a request per keystroke is far too expensive.
+ */
+const FILTER_DEBOUNCE_MS = 250;
+
+/**
+ * Holds the free-text filters back until they have stopped changing for
+ * `delayMs`. Both filters share one timer, so changing them together fires a
+ * single request.
+ */
+function useDebouncedFilters(key: string, user: string, delayMs: number) {
+  const [debounced, setDebounced] = useState({ key, user });
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced({ key, user }), delayMs);
+    return () => clearTimeout(timer);
+  }, [key, user, delayMs]);
+  return debounced;
+}
+
+/**
  * The key and user filters are free-text inputs with a datalist of names, but
  * the API filters on ids. A typed name is resolved to the id of the loaded
  * entity; anything else — an id that is not in the loaded page, say — is sent
  * verbatim.
  */
-function resolveId(text: string, idsByName: Record<string, string>): string | undefined {
+export function resolveId(text: string, idsByName: Record<string, string>): string | undefined {
   if (!text) return undefined;
-  return idsByName[text] ?? text;
+  // Only an own property of the map is a name. `constructor`, `toString` and
+  // the other `Object.prototype` members are inherited, not names, and must
+  // never be sent as an id.
+  if (!Object.prototype.hasOwnProperty.call(idsByName, text)) return text;
+  return idsByName[text];
 }
 
 export default function AdminUsage() {
@@ -59,24 +84,30 @@ export default function AdminUsage() {
   }, [channels]);
 
   const keyIdsByName = useMemo(() => {
-    const ids: Record<string, string> = {};
+    // A null-prototype map: the names are looked up by arbitrary user input,
+    // which must not be able to reach `Object.prototype`'s members.
+    const ids: Record<string, string> = Object.create(null);
     for (const key of keys?.items ?? []) ids[key.name] = key.id;
     return ids;
   }, [keys]);
 
   const userIdsByName = useMemo(() => {
-    const ids: Record<string, string> = {};
+    const ids: Record<string, string> = Object.create(null);
     for (const user of users?.items ?? []) ids[user.username] = user.id;
     return ids;
   }, [users]);
+
+  // The free-text filters are debounced: without it every keystroke would
+  // refire both the usage and the usage-summary query.
+  const debouncedFilters = useDebouncedFilters(keyFilter, userFilter, FILTER_DEBOUNCE_MS);
 
   // `user_id` is only sent when an admin picks a user — an admin sees every
   // user's usage by default.
   const filter = {
     since: since || undefined,
     until: until || undefined,
-    key_id: resolveId(keyFilter, keyIdsByName),
-    user_id: resolveId(userFilter, userIdsByName),
+    key_id: resolveId(debouncedFilters.key, keyIdsByName),
+    user_id: resolveId(debouncedFilters.user, userIdsByName),
     channel_id: channelFilter || undefined,
     model_name: modelFilter || undefined,
   };
@@ -199,8 +230,11 @@ export default function AdminUsage() {
                 className={inputStyle}
               />
               <datalist id="admin-usage-key-options">
+                {/* The datalist suggests the names; the input still accepts an
+                    id, and a typed name is resolved to its id before the
+                    request goes out. */}
                 {(keys?.items ?? []).map((k) => (
-                  <option key={k.id} value={k.id}>{k.name}</option>
+                  <option key={k.id} value={k.name}>{k.name}</option>
                 ))}
               </datalist>
             </div>
@@ -219,7 +253,7 @@ export default function AdminUsage() {
               />
               <datalist id="admin-usage-user-options">
                 {(users?.items ?? []).map((u) => (
-                  <option key={u.id} value={u.id}>{u.username}</option>
+                  <option key={u.id} value={u.username}>{u.username}</option>
                 ))}
               </datalist>
             </div>
