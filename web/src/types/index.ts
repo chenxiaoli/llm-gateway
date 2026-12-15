@@ -158,6 +158,7 @@ export interface UsageFilter {
   key_id?: string;
   user_id?: string;
   model_name?: string;
+  channel_id?: string;
   since?: string;
   until?: string;
   tz?: string;
