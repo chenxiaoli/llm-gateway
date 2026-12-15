@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.9.7] - 2026-12-15
+
+### Added
+- The admin group menu gains an **All Usage** entry (`/admin/usage`) — a page that lists every usage record in the deployment and can be narrowed by key, user, channel, model and date range. The user's own `/console/usage` page is unchanged and keeps meaning "my usage". The key and user filters accept a name (suggested from the loaded lists) or a raw id, so a key or user beyond the first hundred — the list endpoints are paginated and the server caps a page at 100 — can still be filtered on.
+- The usage API accepts a `channel_id` filter, honoured by the records list and by every summary endpoint, so the page's charts and its table always agree. A `(channel_id, created_at)` index backs it, matching the index the table already had per filter column.
+
 ## [1.9.6] - 2026-12-09
 
 ### Added
