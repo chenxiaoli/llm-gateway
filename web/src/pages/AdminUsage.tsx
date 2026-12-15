@@ -18,6 +18,17 @@ const EASE = [0.16, 1, 0.3, 1] as const;
 /** The key and user lists are paginated; the server clamps the page size to 100. */
 const LIST_PAGE_SIZE = 100;
 
+/**
+ * The key and user filters are free-text inputs with a datalist of names, but
+ * the API filters on ids. A typed name is resolved to the id of the loaded
+ * entity; anything else — an id that is not in the loaded page, say — is sent
+ * verbatim.
+ */
+function resolveId(text: string, idsByName: Record<string, string>): string | undefined {
+  if (!text) return undefined;
+  return idsByName[text] ?? text;
+}
+
 export default function AdminUsage() {
   const { t } = useTranslation();
   const [since, setSince] = useState('');
@@ -30,26 +41,10 @@ export default function AdminUsage() {
   const [pageSize] = useState(20);
   const reducedMotion = useReducedMotion();
 
-  // `user_id` is only sent when an admin picks a user — an admin sees every
-  // user's usage by default.
-  const filter = {
-    since: since || undefined,
-    until: until || undefined,
-    key_id: keyFilter || undefined,
-    user_id: userFilter || undefined,
-    channel_id: channelFilter || undefined,
-    model_name: modelFilter || undefined,
-  };
-
-  const { data, isLoading } = useUsage(filter, page, pageSize);
-  const { data: summaryData, isLoading: summaryLoading } = useUsageSummary(filter);
   const { data: keys } = useKeys(1, LIST_PAGE_SIZE);
   const { data: users } = useUsers(1, LIST_PAGE_SIZE);
   const { data: channels } = useAllChannels();
   const { data: models } = useAllModels();
-
-  const usageItems = data?.items ?? [];
-  const summary = summaryData ?? [];
 
   const userNames = useMemo(() => {
     const names: Record<string, string> = {};
@@ -62,6 +57,35 @@ export default function AdminUsage() {
     for (const channel of channels ?? []) names[channel.id] = channel.name;
     return names;
   }, [channels]);
+
+  const keyIdsByName = useMemo(() => {
+    const ids: Record<string, string> = {};
+    for (const key of keys?.items ?? []) ids[key.name] = key.id;
+    return ids;
+  }, [keys]);
+
+  const userIdsByName = useMemo(() => {
+    const ids: Record<string, string> = {};
+    for (const user of users?.items ?? []) ids[user.username] = user.id;
+    return ids;
+  }, [users]);
+
+  // `user_id` is only sent when an admin picks a user — an admin sees every
+  // user's usage by default.
+  const filter = {
+    since: since || undefined,
+    until: until || undefined,
+    key_id: resolveId(keyFilter, keyIdsByName),
+    user_id: resolveId(userFilter, userIdsByName),
+    channel_id: channelFilter || undefined,
+    model_name: modelFilter || undefined,
+  };
+
+  const { data, isLoading } = useUsage(filter, page, pageSize);
+  const { data: summaryData, isLoading: summaryLoading } = useUsageSummary(filter);
+
+  const usageItems = data?.items ?? [];
+  const summary = summaryData ?? [];
 
   const activeFilters = [since, until, keyFilter, userFilter, channelFilter, modelFilter].filter(Boolean);
 

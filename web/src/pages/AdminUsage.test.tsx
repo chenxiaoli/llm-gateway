@@ -111,6 +111,18 @@ function mockUsageApi(seen: URLSearchParams[]) {
   );
 }
 
+/**
+ * The datalist options are not exposed in the accessibility tree, so wait for
+ * the list to be populated by looking the option up in the DOM.
+ */
+async function waitForDatalistOption(listId: string, name: string) {
+  await waitFor(() => {
+    const list = document.getElementById(listId);
+    const names = Array.from(list?.querySelectorAll('option') ?? []).map((o) => o.textContent);
+    expect(names).toContain(name);
+  });
+}
+
 describe('AdminUsage page', () => {
   it('lists usage without pinning it to the viewer', async () => {
     const seen: URLSearchParams[] = [];
@@ -179,6 +191,49 @@ describe('AdminUsage page', () => {
       );
       expect(matching.length).toBeGreaterThan(0);
     });
+  });
+
+  it('resolves a typed key name to the key id', async () => {
+    const seen: URLSearchParams[] = [];
+    mockUsageApi(seen);
+
+    renderWithProviders(<AdminUsage />, { route: '/admin/usage' });
+
+    await waitFor(() => expect(seen.length).toBeGreaterThan(0));
+    // the key list has to be loaded before a name can be resolved
+    await waitForDatalistOption('admin-usage-key-options', 'Production Claude Code');
+
+    fireEvent.change(screen.getByLabelText(/API Key|API 密钥/), {
+      target: { value: 'Production Claude Code' },
+    });
+
+    await waitFor(() => {
+      const matching = seen.filter((params) => params.get('key_id') === 'key-abcdef12');
+      expect(matching.length).toBeGreaterThan(0);
+    });
+
+    // the input keeps showing what the admin typed
+    expect(screen.getByLabelText(/API Key|API 密钥/)).toHaveValue('Production Claude Code');
+  });
+
+  it('resolves a typed user name to the user id', async () => {
+    const seen: URLSearchParams[] = [];
+    mockUsageApi(seen);
+
+    renderWithProviders(<AdminUsage />, { route: '/admin/usage' });
+
+    await waitFor(() => expect(seen.length).toBeGreaterThan(0));
+    await waitForDatalistOption('admin-usage-user-options', 'alice');
+
+    fireEvent.change(screen.getByLabelText(/User|用户/), { target: { value: 'alice' } });
+
+    await waitFor(() => {
+      const matching = seen.filter((params) => params.get('user_id') === 'user-1');
+      expect(matching.length).toBeGreaterThan(0);
+    });
+
+    // the input keeps showing what the admin typed
+    expect(screen.getByLabelText(/User|用户/)).toHaveValue('alice');
   });
 
   it('shows the key, user and channel names', async () => {
